@@ -16,7 +16,6 @@ type Saved = {
 	sounds: number,
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
-	spot: { x: number, y: number, width: number }?, -- where the window is on the screen
 	board: { number }?, -- in VR, see Board.luau
 	keys: { number }?, -- its keyboard
 	visited: { Visited }, -- the games this ran in, the last one first
@@ -63,9 +62,7 @@ function Files.Load(): Saved
 			table.insert(visited, { universe = one.universe, place = one.place, name = one.name })
 		end
 	end
-	local spot: any = if type(found.spot) == "table" then found.spot else {}
 	return {
-		spot = if numbers({ spot.x, spot.y, spot.width }, 3) then { x = spot.x, y = spot.y, width = spot.width } else nil,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
@@ -322,10 +319,30 @@ function Games.Friends(online: boolean?): { Friend }
 	return friends
 end
 
+-- Set by the window: Roblox draws its questions below the menu, so that steps aside for them
+Games.Aside = (nil :: any) :: ((on: boolean) -> ())?
+-- question: shows one of Roblox's, and waits for the answer
+function Games.Ask<T>(question: () -> T): T
+	local aside = Games.Aside
+	if aside then
+		aside(true)
+	end
+	local ok, answer = pcall(question)
+	if aside then
+		aside(false)
+	end
+	if not ok then
+		error(answer, 0)
+	end
+	return answer
+end
+
 -- Roblox asks for a like or a dislike of the game this runs in. There is no way to rate another one.
 -- Returns whether the player did it
 function Games.Rate(): boolean
-	local result = (SocialService :: any):PromptRateExperienceAsync().Name
+	local result = Games.Ask(function()
+		return (SocialService :: any):PromptRateExperienceAsync().Name
+	end)
 	if result == "NotAllowed" or result == "Failed" then
 		error("Roblox doesn't let you rate this game now", 0)
 	end
@@ -390,6 +407,7 @@ local Avatar = (function()
 local AvatarEditorService = game:GetService("AvatarEditorService")
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
+
 
 local Avatar = {}
 
@@ -555,16 +573,18 @@ end
 
 -- Roblox asks the player first. Returns whether it was done
 local function ask(completed: any, prompt: () -> ()): boolean
-	local asker = coroutine.running()
-	local connection = completed:Once(function(result: Enum.AvatarPromptResult)
-		task.spawn(asker, result == Enum.AvatarPromptResult.Success)
+	return Games.Ask(function()
+		local asker = coroutine.running()
+		local connection = completed:Once(function(result: Enum.AvatarPromptResult)
+			task.spawn(asker, result == Enum.AvatarPromptResult.Success)
+		end)
+		local ok, problem = pcall(prompt)
+		if not ok then
+			connection:Disconnect()
+			error(problem, 0)
+		end
+		return (coroutine.yield() :: any) :: boolean
 	end)
-	local ok, problem = pcall(prompt)
-	if not ok then
-		connection:Disconnect()
-		error(problem, 0)
-	end
-	return coroutine.yield()
 end
 
 -- Whether that game is one of the player's favorites. Roblox keeps them with those for avatar items. place: its first one
@@ -912,7 +932,7 @@ type Context = App & {
 }
 type Console = {
 	Content: Frame, -- goes into a window
-	Fit: (width: number) -> (), -- of that window
+	Fit: (size: Vector2) -> (), -- of that window
 	Go: (tab: string) -> (), -- "Editor": that of the avatar
 	Step: (by: number) -> (), -- to another tab
 	Back: () -> boolean, -- one page. false: it is on the first one
@@ -988,6 +1008,7 @@ local FOCUS = eased(0.2)
 local SIDE = eased(0.25, nil, Enum.EasingDirection.InOut)
 local TOOLS = eased(0.2, nil, Enum.EasingDirection.InOut) -- of the avatar editor
 local CAMERA = eased(0.5, nil, Enum.EasingDirection.InOut)
+local FADE = 1.5 -- seconds, of the music
 
 local pictures: { [string]: string } = {}
 -- One of the app's own pictures, or nil
@@ -1069,7 +1090,10 @@ end
 
 function Console.New(context: Context): Console
 	local content = frame(nil, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Console", ClipsDescendants = true, BackgroundTransparency = 0, BackgroundColor3 = NAVY })
-	local canvas = frame(content, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Canvas" })
+	-- In the middle. On a screen of another shape, only the world and the background reach the edges
+	local canvas = frame(content, 0, 0, Console.Size.X, Console.Size.Y, {
+		Name = "Canvas", ClipsDescendants = true, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	})
 	local scale = make("UIScale", {}, canvas)
 	make("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(120, 130, 150)) }, content)
 	local world: Scenery.World? = nil
@@ -1077,23 +1101,25 @@ function Console.New(context: Context): Console
 	local function paintWorld()
 		if context.moving() and not world and Scenery.Has("City") then
 			local new = Scenery.World(context.shown, context.still)
-			new.Frame.ZIndex, new.Frame.Parent = 0, canvas
+			new.Frame.ZIndex, new.Frame.Parent = 0, content
 			world = new
 		end
 		if world then
 			world.Frame.Visible = context.moving() and not worldHidden
 		end
 	end
-	-- The old music, while the user sees the menu
+	-- The old music, while the user sees the menu. It fades in and out, also after the menu is closed
 	local tune = Files.Asset("music.ogg")
 	local listening: RBXScriptConnection? = nil
 	local function startMusic(id: string)
 		local sound = make("Sound", { Name = "Music", SoundId = id, Looped = true }, content) :: Sound
 		local playing = false
-		listening = RunService.Heartbeat:Connect(function()
+		local loud = 0 -- 0 to 1: how far it has faded in
+		listening = RunService.Heartbeat:Connect(function(seconds)
 			local percent = context.music()
-			sound.Volume = percent / 100
-			local wanted = percent > 0 and context.shown()
+			loud = math.clamp(loud + (if context.shown() then seconds else -seconds) / FADE, 0, 1)
+			sound.Volume = percent / 100 * (if loud < 0.5 then 2 * loud ^ 2 else 1 - 2 * (1 - loud) ^ 2)
+			local wanted = percent > 0 and loud > 0
 			if wanted ~= playing then
 				playing = wanted
 				if wanted then
@@ -1128,7 +1154,7 @@ function Console.New(context: Context): Console
 	end
 	local background = art("background")
 	if background then
-		image(canvas, background, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Background", ZIndex = -1 })
+		image(content, background, 0, 0, 0, 0, { Name = "Background", ZIndex = -1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Crop })
 	end
 
 	-- Every page comes in from the right and fades in. In a CanvasGroup only meanwhile: that can blur text
@@ -2912,9 +2938,9 @@ function Console.New(context: Context): Console
 
 	return {
 		Content = content,
-		Fit = function(width)
-			scale.Scale = width / Console.Size.X
-			content.Size = UDim2.fromOffset(width, width * Console.Size.Y / Console.Size.X)
+		Fit = function(size)
+			scale.Scale = math.min(size.X / Console.Size.X, size.Y / Console.Size.Y)
+			content.Size = UDim2.fromOffset(size.X, size.Y)
 		end,
 		Go = function(tab)
 			if not begun then -- not before: the world is large
@@ -4312,91 +4338,8 @@ end
 return Keyboard
 end)()
 
-local Drawer = (function()
--- If another script runs roblox-drawer-ui, its panel gets a tab that opens the menu. That library isn't needed here.
-
-local Drawer = {}
-
-type Drawer = {
-	IsOpen: () -> boolean, -- whether one of its panels is
-	Close: () -> (),
-	Destroy: () -> (),
-}
-
-local LOOK = 1 -- seconds between two looks for new panels
-
-local function addTab(shared: any, window: any)
-	local tab = window:AddTab({ Name = "Xbox menu", Icon = "🎮" })
-	tab:AddLabel("Roblox's main menu as it was on the Xbox One, in a window of its own.")
-	for _, name in Console.Tabs do
-		tab:AddButton({
-			Name = if name == "Home" then "Open the main menu" elseif name == "Avatar" then "Avatar editor" else name,
-			Callback = function()
-				local go: ((page: string) -> ())? = shared.XboxMenuGo -- of the menu that runs now: a tab can't be taken away again
-				if go then
-					go(if name == "Avatar" then "Editor" else name)
-				else
-					window:Toast("The Xbox menu is gone. Run its script again.", "Warn")
-				end
-			end,
-		})
-	end
-end
-
--- shared: what all scripts see. go: opens the menu on that page
-function Drawer.New(shared: any, go: (page: string) -> ()): Drawer
-	local gone = false
-	shared.XboxMenuGo = go
-	local function windows(): { [string]: any }
-		return shared.DrawerUIWindows or {}
-	end
-	task.spawn(function()
-		local seen: { [any]: boolean } = {}
-		while not gone do
-			for _, window in windows() do
-				-- Not at first sight: its script may still add its own tabs, which go before this one
-				if seen[window] and not window.Gui:GetAttribute("XboxMenu") then
-					window.Gui:SetAttribute("XboxMenu", true)
-					local ok, problem = pcall(addTab, shared, window)
-					if not ok then
-						warn(`XboxMenu: no tab in the panel of drawer-ui: {problem}`)
-					end
-				end
-				seen[window] = true
-			end
-			task.wait(LOOK)
-		end
-	end)
-	return {
-		IsOpen = function()
-			for _, window in windows() do
-				if window:IsOpen() then
-					return true
-				end
-			end
-			return false
-		end,
-		Close = function()
-			for _, window in windows() do
-				if window:IsOpen() then
-					window:Close()
-				end
-			end
-		end,
-		Destroy = function()
-			gone = true
-			if shared.XboxMenuGo == go then
-				shared.XboxMenuGo = nil
-			end
-		end,
-	}
-end
-
-return Drawer
-end)()
-
 local Window = (function()
--- The window that the menu is in: on the screen, or on a board in VR. It opens and closes it with the shortcut, and gives
+-- What the menu is in: the whole screen, or a board in VR. It opens and closes it with the shortcut, and gives
 -- the menu the mouse, a finger, the laser and the gamepad alike.
 local CoreGui = game:GetService("CoreGui")
 local GuiService = game:GetService("GuiService")
@@ -4417,16 +4360,15 @@ type Window = {
 	Destroy: () -> (),
 }
 
-local HEADER = 48
 local RATIO = Console.Size.X / Console.Size.Y
 local WIDE_IN_VR = 1000 -- pixels of Board.Pixels
-local LEAST = 480
 local NAVY, HOT = Color3.fromRGB(8, 28, 43), Color3.fromRGB(78, 84, 96)
 local WHITE, MUTED, BLUE = Color3.new(1, 1, 1), Color3.fromRGB(184, 184, 184), Color3.fromRGB(50, 181, 255)
 local LEVELS: { [string]: Color3 } = {
 	Info = BLUE, Success = Color3.fromRGB(2, 183, 87), Warn = Color3.fromRGB(255, 170, 60), Error = Color3.fromRGB(216, 104, 104),
 }
 local TOAST = 4 -- seconds
+local ORDER, BELOW = 7, -2 -- above Roblox's top bar, but below its errors; and below its questions
 local DOUBLE = 0.35 -- seconds between two presses that count as one
 local PULL = 24 -- pixels; less was a click, as pulling the trigger shakes the laser
 local SCROLL = 1200 -- pixels a second, with the right stick
@@ -4495,32 +4437,23 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		last()
 	end
 	local gui = Instance.new("ScreenGui")
-	gui.Name, gui.ResetOnSpawn, gui.DisplayOrder, gui.ZIndexBehavior = "XboxMenu", false, 100, Enum.ZIndexBehavior.Sibling
+	gui.Name, gui.ResetOnSpawn, gui.DisplayOrder, gui.ZIndexBehavior = "XboxMenu", false, ORDER, Enum.ZIndexBehavior.Sibling
+	gui.IgnoreGuiInset = true -- else it starts below Roblox's top bar
 	gui.Parent = if gethui then gethui() else CoreGui
 	local root = Instance.new("Frame")
 	root.Name, root.Size, root.BackgroundTransparency, root.Parent = "Root", UDim2.fromScale(1, 1), 1, gui
 	local frame = button("Window", root) -- a button, so that a click on it doesn't reach the game
 	frame.Visible, frame.BackgroundColor3 = false, NAVY
-	local header = button("Header", frame)
-	header.Size, header.BackgroundColor3 = UDim2.new(1, 0, 0, HEADER), NAVY
-	header.Text, header.TextXAlignment = "    Roblox", Enum.TextXAlignment.Left
-	local close = button("Close", header)
-	close.Text, close.TextSize, close.TextColor3, close.BackgroundColor3 = "×", 32, MUTED, NAVY
-	close.Position, close.Size = UDim2.new(1, -56, 0, 0), UDim2.fromOffset(56, HEADER)
-	local corner = button("Corner", frame)
-	corner.Position, corner.Size, corner.BackgroundTransparency, corner.ZIndex = UDim2.new(1, -20, 1, -20), UDim2.fromOffset(20, 20), 1, 20
-	for _, size in { UDim2.fromOffset(14, 3), UDim2.fromOffset(3, 14) } do
-		local line = Instance.new("Frame")
-		line.AnchorPoint, line.Position, line.Size = Vector2.one, UDim2.new(1, -3, 1, -3), size
-		line.BackgroundColor3, line.BorderSizePixel, line.Parent = MUTED, 0, corner
-	end
-
+	frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+	local close = button("Close", frame) -- for the mouse and the laser; the old menu had none
+	close.Text, close.TextSize, close.TextColor3, close.BackgroundColor3, close.BackgroundTransparency = "×", 32, MUTED, HOT, 1
+	close.Position, close.Size, close.ZIndex = UDim2.new(1, -48, 0, 0), UDim2.fromOffset(48, 48), 20
 	local open, started, destroyed = false, false, false
+	local aside = false -- Roblox asks something
 	local ui: Console.Console
 	local board: Board.Board
 	local pad: Pad.Pad
 	local keyboard: Keyboard.Keyboard
-	local drawer: Drawer.Drawer
 	local connections: { RBXScriptConnection } = {}
 
 	-- --- the mouse, a finger and the laser ---
@@ -4581,27 +4514,10 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 
 	-- --- its place ---
 	local function place()
-		local wide = WIDE_IN_VR
-		if board.Floats() then
-			frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
-		else
-			local screen, spot = gui.AbsoluteSize, saved.spot
-			local most = math.max(1, math.min(screen.X, (screen.Y - HEADER) * RATIO))
-			wide = math.clamp(if spot then spot.width else most * 0.85, math.min(LEAST, most), most)
-			local x = if spot then spot.x else (screen.X - wide) / 2
-			local y = if spot then spot.y else (screen.Y - HEADER - wide / RATIO) / 2
-			frame.AnchorPoint = Vector2.zero
-			frame.Position = UDim2.fromOffset(math.clamp(x, 0, screen.X - wide), math.clamp(y, 0, screen.Y - HEADER))
-		end
-		frame.Size = UDim2.fromOffset(wide, wide / RATIO + HEADER)
+		local size = if board.Floats() then Vector2.new(WIDE_IN_VR, WIDE_IN_VR / RATIO) else gui.AbsoluteSize
+		frame.Size = UDim2.fromOffset(size.X, size.Y)
 		frame.Visible = open or board.Floats() -- there, its board closes with an animation
-		corner.Visible = not board.Floats()
-		ui.Fit(wide)
-	end
-	local function keepSpot(x: number, y: number, width: number)
-		saved.spot = { x = x, y = y, width = width }
-		place()
-		save()
+		ui.Fit(size)
 	end
 	-- hand: with its grip. nil: the laser
 	local function hold(input: InputObject, way: Board.Way, hand: Enum.UserCFrame?)
@@ -4639,28 +4555,11 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		return mover
 	end
 	local mover = newMover(root, "board")
-	mover.Position, mover.Visible = UDim2.new(0.5, 0, 0.5, (WIDE_IN_VR / RATIO + HEADER) / 2), false
-	holds(header, "board")
-	header.InputBegan:Connect(function(input)
-		if isPress(input) and not board.Floats() then
-			local from, at, width = input.Position, frame.Position, frame.Size.X.Offset
-			startDrag(input, function(position)
-				keepSpot(at.X.Offset + position.X - from.X, at.Y.Offset + position.Y - from.Y, width)
-			end)
-		end
-	end)
-	corner.InputBegan:Connect(function(input)
-		if isPress(input) then
-			local from, at, width = input.Position, frame.Position, frame.Size.X.Offset
-			startDrag(input, function(position)
-				keepSpot(at.X.Offset, at.Y.Offset, width + math.max(position.X - from.X, (position.Y - from.Y) * RATIO))
-			end)
-		end
-	end)
+	mover.Position, mover.Visible = UDim2.new(0.5, 0, 0.5, WIDE_IN_VR / RATIO / 2), false
 
 	-- --- messages ---
 	local toasts = Instance.new("Frame")
-	toasts.Name, toasts.Position, toasts.Size, toasts.BackgroundTransparency = "Toasts", UDim2.new(0.5, -210, 0, HEADER + 8), UDim2.new(0, 420, 1, -HEADER - 16), 1
+	toasts.Name, toasts.Position, toasts.Size, toasts.BackgroundTransparency = "Toasts", UDim2.new(0.5, -210, 0, 8), UDim2.new(0, 420, 1, -16), 1
 	toasts.ZIndex, toasts.Parent = 30, frame
 	local rows = Instance.new("UIListLayout")
 	rows.Padding, rows.VerticalAlignment, rows.Parent = UDim.new(0, 8), Enum.VerticalAlignment.Bottom, toasts
@@ -4719,19 +4618,35 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			end
 		end
 	end
-	local function setOpen(on: boolean)
-		if destroyed or on == open then
-			return
-		end
-		if on and board.Floats() then
-			drawer.Close() -- its board is at the same place
-		end
-		open = on
-		holdCursor(on)
+	local function takeButtons(on: boolean)
 		if on then
 			seeSticks()
 			navigation = GuiService.GuiNavigationEnabled
 			ContextActionService:BindActionAtPriority("XboxMenu", onButton, false, PRIORITY, table.unpack(BUTTONS))
+		else
+			pad.Stop()
+			scroll = Vector3.zero
+			ContextActionService:UnbindAction("XboxMenu")
+			GuiService.GuiNavigationEnabled = navigation
+		end
+	end
+	-- Roblox's questions are drawn below the menu, and need the gamepad
+	local function stepAside(on: boolean)
+		if open and on ~= aside then
+			aside = on
+			gui.DisplayOrder = if on then BELOW else ORDER
+			takeButtons(not on)
+		end
+	end
+	local function setOpen(on: boolean)
+		if destroyed or on == open then
+			return
+		end
+		stepAside(false) -- also if Roblox never told of an answer
+		open = on
+		holdCursor(on)
+		takeButtons(on)
+		if on then
 			board.Front("board")
 			if not started then
 				started = true
@@ -4744,10 +4659,6 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			if typing and typing:IsDescendantOf(frame) then
 				typing:ReleaseFocus()
 			end
-			pad.Stop()
-			scroll = Vector3.zero
-			ContextActionService:UnbindAction("XboxMenu")
-			GuiService.GuiNavigationEnabled = navigation
 			for off in table.clone(hovers) do
 				off()
 			end
@@ -4758,7 +4669,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		setOpen(false)
 	end)
 	onHover(close, function(hot)
-		close.BackgroundColor3, close.TextColor3 = if hot then HOT else NAVY, if hot then WHITE else MUTED
+		close.BackgroundTransparency, close.TextColor3 = if hot then 0 else 1, if hot then WHITE else MUTED
 	end)
 
 	-- --- the gamepad ---
@@ -4871,7 +4782,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		gui = gui,
 		root = root,
 		open = function()
-			return open
+			return open and not aside -- in VR, Roblox's questions are where the board is
 		end,
 		typing = function()
 			return keyboard.Active()
@@ -4931,7 +4842,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			return open
 		end,
 	})
-	ui.Content.Position, ui.Content.Parent = UDim2.fromOffset(0, HEADER), frame
+	ui.Content.Parent = frame
 	keyboard = Keyboard.New({
 		shared = shared_,
 		root = root,
@@ -4957,16 +4868,6 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		pad.Start(board.Floats()) -- in VR, most use the laser
 		pad.Focus(ui.Content)
 	end
-	drawer = Drawer.New(shared_, function(page)
-		drawer.Close()
-		started = true
-		ui.Go(page)
-		setOpen(true)
-		if string.find(UserInputService:GetLastInputType().Name, "^Gamepad") then
-			startPad()
-		end
-	end)
-
 	local down: { [Enum.KeyCode]: boolean } = {} -- Roblox may say that a VR controller's buttons are never down
 	local function isShortcut(input: InputObject): boolean
 		if not isGamepad(input) then
@@ -5026,14 +4927,16 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	on(UserInputService.WindowFocusReleased, function() -- let go in another program, a button sends nothing here
 		table.clear(down)
 	end)
+	on(GuiService.MenuOpened, function() -- Roblox's own, with Escape: it is below this one
+		if not board.Floats() then
+			setOpen(false)
+		end
+	end)
 	on(VRService:GetPropertyChangedSignal("VREnabled"), float)
 	on(gui:GetPropertyChangedSignal("AbsoluteSize"), place)
 	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
-		if not open then
-			return
-		elseif board.Floats() and drawer.IsOpen() then -- opened after the menu, at the same place
-			setOpen(false)
+		if not open or aside then
 			return
 		end
 		-- Roblox's own navigation would move a second focus, in the game. Every frame, as some games turn it back on
@@ -5087,7 +4990,6 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		for _, connection in connections do
 			connection:Disconnect()
 		end
-		drawer.Destroy()
 		keyboard.Destroy()
 		board.Destroy()
 		ui.Destroy()
@@ -5097,6 +4999,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		end
 	end
 	shared_.XboxMenu = destroy
+	Games.Aside = stepAside
 	return {
 		Open = function()
 			setOpen(true)
@@ -5122,7 +5025,7 @@ local Menu = (function()
 
 local Menu = {}
 
-Menu.Version = "2.1.0"
+Menu.Version = "2.2.0"
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
 function Menu.Start(): Window.Window

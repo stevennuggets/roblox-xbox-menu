@@ -1,5 +1,5 @@
 --!strict
--- The window that the menu is in: on the screen, or on a board in VR. It opens and closes it with the shortcut, and gives
+-- What the menu is in: the whole screen, or a board in VR. It opens and closes it with the shortcut, and gives
 -- the menu the mouse, a finger, the laser and the gamepad alike.
 local CoreGui = game:GetService("CoreGui")
 local GuiService = game:GetService("GuiService")
@@ -12,8 +12,8 @@ local VRService = game:GetService("VRService")
 local Board = require("./Board")
 local Console = require("./Console")
 local Cursor = require("./Cursor")
-local Drawer = require("./Drawer")
 local Files = require("./Files")
+local Games = require("./Games")
 local Keyboard = require("./Keyboard")
 local Pad = require("./Pad")
 
@@ -27,16 +27,15 @@ export type Window = {
 	Destroy: () -> (),
 }
 
-local HEADER = 48
 local RATIO = Console.Size.X / Console.Size.Y
 local WIDE_IN_VR = 1000 -- pixels of Board.Pixels
-local LEAST = 480
 local NAVY, HOT = Color3.fromRGB(8, 28, 43), Color3.fromRGB(78, 84, 96)
 local WHITE, MUTED, BLUE = Color3.new(1, 1, 1), Color3.fromRGB(184, 184, 184), Color3.fromRGB(50, 181, 255)
 local LEVELS: { [string]: Color3 } = {
 	Info = BLUE, Success = Color3.fromRGB(2, 183, 87), Warn = Color3.fromRGB(255, 170, 60), Error = Color3.fromRGB(216, 104, 104),
 }
 local TOAST = 4 -- seconds
+local ORDER, BELOW = 7, -2 -- above Roblox's top bar, but below its errors; and below its questions
 local DOUBLE = 0.35 -- seconds between two presses that count as one
 local PULL = 24 -- pixels; less was a click, as pulling the trigger shakes the laser
 local SCROLL = 1200 -- pixels a second, with the right stick
@@ -105,32 +104,23 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		last()
 	end
 	local gui = Instance.new("ScreenGui")
-	gui.Name, gui.ResetOnSpawn, gui.DisplayOrder, gui.ZIndexBehavior = "XboxMenu", false, 100, Enum.ZIndexBehavior.Sibling
+	gui.Name, gui.ResetOnSpawn, gui.DisplayOrder, gui.ZIndexBehavior = "XboxMenu", false, ORDER, Enum.ZIndexBehavior.Sibling
+	gui.IgnoreGuiInset = true -- else it starts below Roblox's top bar
 	gui.Parent = if gethui then gethui() else CoreGui
 	local root = Instance.new("Frame")
 	root.Name, root.Size, root.BackgroundTransparency, root.Parent = "Root", UDim2.fromScale(1, 1), 1, gui
 	local frame = button("Window", root) -- a button, so that a click on it doesn't reach the game
 	frame.Visible, frame.BackgroundColor3 = false, NAVY
-	local header = button("Header", frame)
-	header.Size, header.BackgroundColor3 = UDim2.new(1, 0, 0, HEADER), NAVY
-	header.Text, header.TextXAlignment = "    Roblox", Enum.TextXAlignment.Left
-	local close = button("Close", header)
-	close.Text, close.TextSize, close.TextColor3, close.BackgroundColor3 = "×", 32, MUTED, NAVY
-	close.Position, close.Size = UDim2.new(1, -56, 0, 0), UDim2.fromOffset(56, HEADER)
-	local corner = button("Corner", frame)
-	corner.Position, corner.Size, corner.BackgroundTransparency, corner.ZIndex = UDim2.new(1, -20, 1, -20), UDim2.fromOffset(20, 20), 1, 20
-	for _, size in { UDim2.fromOffset(14, 3), UDim2.fromOffset(3, 14) } do
-		local line = Instance.new("Frame")
-		line.AnchorPoint, line.Position, line.Size = Vector2.one, UDim2.new(1, -3, 1, -3), size
-		line.BackgroundColor3, line.BorderSizePixel, line.Parent = MUTED, 0, corner
-	end
-
+	frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+	local close = button("Close", frame) -- for the mouse and the laser; the old menu had none
+	close.Text, close.TextSize, close.TextColor3, close.BackgroundColor3, close.BackgroundTransparency = "×", 32, MUTED, HOT, 1
+	close.Position, close.Size, close.ZIndex = UDim2.new(1, -48, 0, 0), UDim2.fromOffset(48, 48), 20
 	local open, started, destroyed = false, false, false
+	local aside = false -- Roblox asks something
 	local ui: Console.Console
 	local board: Board.Board
 	local pad: Pad.Pad
 	local keyboard: Keyboard.Keyboard
-	local drawer: Drawer.Drawer
 	local connections: { RBXScriptConnection } = {}
 
 	-- --- the mouse, a finger and the laser ---
@@ -191,27 +181,10 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 
 	-- --- its place ---
 	local function place()
-		local wide = WIDE_IN_VR
-		if board.Floats() then
-			frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
-		else
-			local screen, spot = gui.AbsoluteSize, saved.spot
-			local most = math.max(1, math.min(screen.X, (screen.Y - HEADER) * RATIO))
-			wide = math.clamp(if spot then spot.width else most * 0.85, math.min(LEAST, most), most)
-			local x = if spot then spot.x else (screen.X - wide) / 2
-			local y = if spot then spot.y else (screen.Y - HEADER - wide / RATIO) / 2
-			frame.AnchorPoint = Vector2.zero
-			frame.Position = UDim2.fromOffset(math.clamp(x, 0, screen.X - wide), math.clamp(y, 0, screen.Y - HEADER))
-		end
-		frame.Size = UDim2.fromOffset(wide, wide / RATIO + HEADER)
+		local size = if board.Floats() then Vector2.new(WIDE_IN_VR, WIDE_IN_VR / RATIO) else gui.AbsoluteSize
+		frame.Size = UDim2.fromOffset(size.X, size.Y)
 		frame.Visible = open or board.Floats() -- there, its board closes with an animation
-		corner.Visible = not board.Floats()
-		ui.Fit(wide)
-	end
-	local function keepSpot(x: number, y: number, width: number)
-		saved.spot = { x = x, y = y, width = width }
-		place()
-		save()
+		ui.Fit(size)
 	end
 	-- hand: with its grip. nil: the laser
 	local function hold(input: InputObject, way: Board.Way, hand: Enum.UserCFrame?)
@@ -249,28 +222,11 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		return mover
 	end
 	local mover = newMover(root, "board")
-	mover.Position, mover.Visible = UDim2.new(0.5, 0, 0.5, (WIDE_IN_VR / RATIO + HEADER) / 2), false
-	holds(header, "board")
-	header.InputBegan:Connect(function(input)
-		if isPress(input) and not board.Floats() then
-			local from, at, width = input.Position, frame.Position, frame.Size.X.Offset
-			startDrag(input, function(position)
-				keepSpot(at.X.Offset + position.X - from.X, at.Y.Offset + position.Y - from.Y, width)
-			end)
-		end
-	end)
-	corner.InputBegan:Connect(function(input)
-		if isPress(input) then
-			local from, at, width = input.Position, frame.Position, frame.Size.X.Offset
-			startDrag(input, function(position)
-				keepSpot(at.X.Offset, at.Y.Offset, width + math.max(position.X - from.X, (position.Y - from.Y) * RATIO))
-			end)
-		end
-	end)
+	mover.Position, mover.Visible = UDim2.new(0.5, 0, 0.5, WIDE_IN_VR / RATIO / 2), false
 
 	-- --- messages ---
 	local toasts = Instance.new("Frame")
-	toasts.Name, toasts.Position, toasts.Size, toasts.BackgroundTransparency = "Toasts", UDim2.new(0.5, -210, 0, HEADER + 8), UDim2.new(0, 420, 1, -HEADER - 16), 1
+	toasts.Name, toasts.Position, toasts.Size, toasts.BackgroundTransparency = "Toasts", UDim2.new(0.5, -210, 0, 8), UDim2.new(0, 420, 1, -16), 1
 	toasts.ZIndex, toasts.Parent = 30, frame
 	local rows = Instance.new("UIListLayout")
 	rows.Padding, rows.VerticalAlignment, rows.Parent = UDim.new(0, 8), Enum.VerticalAlignment.Bottom, toasts
@@ -329,19 +285,35 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			end
 		end
 	end
-	local function setOpen(on: boolean)
-		if destroyed or on == open then
-			return
-		end
-		if on and board.Floats() then
-			drawer.Close() -- its board is at the same place
-		end
-		open = on
-		holdCursor(on)
+	local function takeButtons(on: boolean)
 		if on then
 			seeSticks()
 			navigation = GuiService.GuiNavigationEnabled
 			ContextActionService:BindActionAtPriority("XboxMenu", onButton, false, PRIORITY, table.unpack(BUTTONS))
+		else
+			pad.Stop()
+			scroll = Vector3.zero
+			ContextActionService:UnbindAction("XboxMenu")
+			GuiService.GuiNavigationEnabled = navigation
+		end
+	end
+	-- Roblox's questions are drawn below the menu, and need the gamepad
+	local function stepAside(on: boolean)
+		if open and on ~= aside then
+			aside = on
+			gui.DisplayOrder = if on then BELOW else ORDER
+			takeButtons(not on)
+		end
+	end
+	local function setOpen(on: boolean)
+		if destroyed or on == open then
+			return
+		end
+		stepAside(false) -- also if Roblox never told of an answer
+		open = on
+		holdCursor(on)
+		takeButtons(on)
+		if on then
 			board.Front("board")
 			if not started then
 				started = true
@@ -354,10 +326,6 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			if typing and typing:IsDescendantOf(frame) then
 				typing:ReleaseFocus()
 			end
-			pad.Stop()
-			scroll = Vector3.zero
-			ContextActionService:UnbindAction("XboxMenu")
-			GuiService.GuiNavigationEnabled = navigation
 			for off in table.clone(hovers) do
 				off()
 			end
@@ -368,7 +336,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		setOpen(false)
 	end)
 	onHover(close, function(hot)
-		close.BackgroundColor3, close.TextColor3 = if hot then HOT else NAVY, if hot then WHITE else MUTED
+		close.BackgroundTransparency, close.TextColor3 = if hot then 0 else 1, if hot then WHITE else MUTED
 	end)
 
 	-- --- the gamepad ---
@@ -481,7 +449,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		gui = gui,
 		root = root,
 		open = function()
-			return open
+			return open and not aside -- in VR, Roblox's questions are where the board is
 		end,
 		typing = function()
 			return keyboard.Active()
@@ -541,7 +509,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			return open
 		end,
 	})
-	ui.Content.Position, ui.Content.Parent = UDim2.fromOffset(0, HEADER), frame
+	ui.Content.Parent = frame
 	keyboard = Keyboard.New({
 		shared = shared_,
 		root = root,
@@ -567,16 +535,6 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		pad.Start(board.Floats()) -- in VR, most use the laser
 		pad.Focus(ui.Content)
 	end
-	drawer = Drawer.New(shared_, function(page)
-		drawer.Close()
-		started = true
-		ui.Go(page)
-		setOpen(true)
-		if string.find(UserInputService:GetLastInputType().Name, "^Gamepad") then
-			startPad()
-		end
-	end)
-
 	local down: { [Enum.KeyCode]: boolean } = {} -- Roblox may say that a VR controller's buttons are never down
 	local function isShortcut(input: InputObject): boolean
 		if not isGamepad(input) then
@@ -636,14 +594,16 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	on(UserInputService.WindowFocusReleased, function() -- let go in another program, a button sends nothing here
 		table.clear(down)
 	end)
+	on(GuiService.MenuOpened, function() -- Roblox's own, with Escape: it is below this one
+		if not board.Floats() then
+			setOpen(false)
+		end
+	end)
 	on(VRService:GetPropertyChangedSignal("VREnabled"), float)
 	on(gui:GetPropertyChangedSignal("AbsoluteSize"), place)
 	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
-		if not open then
-			return
-		elseif board.Floats() and drawer.IsOpen() then -- opened after the menu, at the same place
-			setOpen(false)
+		if not open or aside then
 			return
 		end
 		-- Roblox's own navigation would move a second focus, in the game. Every frame, as some games turn it back on
@@ -697,7 +657,6 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		for _, connection in connections do
 			connection:Disconnect()
 		end
-		drawer.Destroy()
 		keyboard.Destroy()
 		board.Destroy()
 		ui.Destroy()
@@ -707,6 +666,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		end
 	end
 	shared_.XboxMenu = destroy
+	Games.Aside = stepAside
 	return {
 		Open = function()
 			setOpen(true)

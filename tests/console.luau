@@ -104,7 +104,7 @@ h.test(function()
 		GetOutfitsAsync = function() return pagesOf({ { Id = 71, Name = "Knight", OutfitType = "Avatar" } }, 30) end,
 		GetAccessoryType = function(_, kind) return if kind == AssetType.Hat then AccessoryType.Hat else AccessoryType.Hair end,
 		GetAvatarRulesAsync = function() return { BasicBodyColorsPalette = { { HexColor = "#ff0000", Name = "Red" } }, Scales = { Width = { Min = 0.7, Max = 1 } } } end,
-		PromptSaveAvatar = function(_, description, rig) table.insert(saves, { description = description, rig = rig.Name }) task.defer(savedSignal.Fire, savedSignal, env.Enum.AvatarPromptResult[answer]) end,
+		PromptSaveAvatar = function(_, description, rig) table.insert(saves, { description = description, rig = rig.Name, order = root:find("XboxMenu").DisplayOrder, buttons = h.bound.XboxMenu }) task.defer(savedSignal.Fire, savedSignal, env.Enum.AvatarPromptResult[answer]) end,
 	}
 
 	local function start() local W = env.loadstring(env.game:HttpGet("XboxMenu"))().Start() task.wait(0.1) return W end
@@ -120,9 +120,7 @@ h.test(function()
 		return top
 	end
 	canvas = window:find("Canvas")
-	is(window.Visible, true, "in a window of its own")
-	is(window.Size.X.Offset <= 1000 and window.Size.Y.Offset <= 700, true, "that fits the screen")
-	is(math.abs(window.Size.X.Offset / (window.Size.Y.Offset - 48) - 16 / 9) < 0.01, true, "in the shape of a TV")
+	is(window.Visible, true, "it is open")
 
 	-- --- home and games ---
 	local rows = screen():find("Rows")
@@ -341,6 +339,8 @@ h.test(function()
 	is(`{#saves} {saves[2].description.Shirt} {saves[2].rig} {screen():find("Save").Visible}`, "2 71 R15 false", "saved")
 	click(screen():find("Back"))
 	is(`{#saves} {screen():find("Outfits") ~= nil}`, "2 true", "nothing left to save")
+	is(`{saves[2].order} {saves[2].buttons}`, "-2 nil", "Roblox's question was above the menu, and had the gamepad")
+	is(`{root:find("XboxMenu").DisplayOrder} {h.bound.XboxMenu ~= nil}`, "7 true", "then the menu is on top again")
 
 	-- --- a gamepad ---
 	local Key = env.Enum.KeyCode
@@ -432,7 +432,7 @@ h.test(function()
 	local M = start()
 	task.wait(0.05)
 	for _, object in root:GetDescendants() do if object.Name == "Canvas" then canvas = object end end
-	local world = canvas:find("World")
+	local world = canvas.Parent:find("World")
 	local function near(value, wanted, what) is(math.abs(value - wanted) < 0.01, true, `{what}: {value}, not {wanted}`) end
 	local function shot() for _, name in { "City", "Space" } do local frame = world:FindFirstChild(name) if frame.Visible then return name end end return nil end
 	is(shot(), "City", "a world behind the menu")
@@ -467,15 +467,27 @@ h.test(function()
 	h.frame:Fire(60)
 	is(shot(), "City", "and again from the start")
 	local music = root:find("Music")
-	h.beat:Fire(0.016)
+	local function loud() return math.round(music.Volume * 1000) end
+	h.beat:Fire(0)
+	is(loud(), 0, "silent at first")
+	h.beat:Fire(0.375)
+	is(`{music.IsPlaying} {loud()}`, "true 63", "it fades in")
+	h.beat:Fire(2)
 	is(`{music.IsPlaying} {music.Looped} {music.Volume} {music.SoundId}`, "true true 0.5 asset:DrawerUI/xbox/music.ogg", "the old music")
 	M.Close()
-	h.beat:Fire(0.016)
-	is(music.IsPlaying, false, "only while the menu is open")
+	h.beat:Fire(0.75)
+	is(`{music.IsPlaying} {loud()}`, "true 250", "it fades out after the menu is closed")
+	M.Open()
+	h.beat:Fire(0.375)
+	is(loud(), 438, "opened meanwhile, it goes on from there")
+	M.Close()
+	h.beat:Fire(2)
+	is(`{music.IsPlaying} {loud()}`, "false 0", "then it stops")
 	local before = city:find("Slide").CFrame.Position.X
 	h.frame:Fire(1)
 	is(city:find("Slide").CFrame.Position.X, before, "still while the menu is closed")
 	M.Open()
+	h.beat:Fire(2)
 	local function heard(run) -- what it plays, by name
 		task.wait(0.15)
 		local count, names = #h.played, {}

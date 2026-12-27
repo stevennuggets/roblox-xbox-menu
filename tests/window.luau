@@ -38,24 +38,11 @@ h.test(function()
 	local first = frame
 	start()
 	is(`{#root:GetChildren()} {first == frame} {h.frame:Count() <= 2}`, "1 false true", "run again, it replaces the first")
-	local function drag(object, by)
-		object.InputBegan:Fire(mouse(300, 300))
-		input.InputChanged:Fire({ UserInputType = Input.MouseMovement, KeyCode = Key.None, Position = V3.new(300 + by.X, 300 + by.Y, 0) })
-		input.InputEnded:Fire(mouse(0, 0))
-	end
-	drag(frame:find("Corner"), V2.new(-200, -200))
-	is(frame.Size.X.Offset, 650, "the corner resizes it")
-	local at = frame.Position
-	drag(frame:find("Header"), V2.new(40, 30))
-	is(`{frame.Position.X.Offset - at.X.Offset} {frame.Position.Y.Offset - at.Y.Offset}`, "40 30", "the header moves it")
-	input.InputChanged:Fire({ UserInputType = Input.MouseMovement, KeyCode = Key.None, Position = V3.new(0, 0, 0) })
-	is(frame.Position.X.Offset - at.X.Offset, 40, "until it is let go")
-	drag(frame:find("Header"), V2.new(9000, 9000))
-	is(`{frame.Position.X.Offset} {frame.Position.Y.Offset}`, "350 652", "not off the screen")
-	local spot = saved().spot
-	is(spot.width, 650, "and it is remembered")
-	start()
-	is(`{frame.Size.X.Offset} {frame.Position.X.Offset}`, "650 350", "the next time too")
+	local layer, content = root:find("XboxMenu"), frame:find("Console")
+	local function size(object) return `{object.Size.X.Offset} {object.Size.Y.Offset}` end
+	is(`{layer.IgnoreGuiInset} {size(frame)} {size(content)}`, "true 1000 700 1000 700", "it fills the screen")
+	is(math.round(content:find("Canvas"):FindFirstChildOfClass("UIScale").Scale * 1920), 1000, "all of a page fits, whatever the shape of the screen")
+	is(`{layer.DisplayOrder} {bound.XboxMenu ~= nil}`, "7 true", "above Roblox's top bar")
 
 	-- --- a gamepad ---
 	local function send(state, code, position) -- as Roblox does: the one bound last first, then the event
@@ -79,12 +66,15 @@ h.test(function()
 	is(tap(Key.ButtonA), "Sink", "the game doesn't get its buttons")
 	is(gui.GuiNavigationEnabled, false, "nor moves a focus of its own")
 	W.Close()
-	gui.GuiNavigationEnabled = false -- a panel of drawer-ui is open, and closes before the menu
+	gui.GuiNavigationEnabled = false -- a game that turns it on later
 	W.Open()
 	gui.GuiNavigationEnabled = true
 	h.frame:Fire(0.016)
 	W.Close()
 	is(`{bound.XboxMenu} {gui.GuiNavigationEnabled} {tap(Key.ButtonA)}`, "nil true Pass", "closed, all of it is the game's again")
+	W.Open()
+	gui.MenuOpened:Fire()
+	is(W.IsOpen(), false, "Roblox's own menu, which would be below it, closes it")
 	input.stick = { { KeyCode = Key.Thumbstick1, Position = V3.new(0, 1, 0) } }
 	send(State.Begin, Key.ButtonL1) send(State.Begin, Key.ButtonR3) send(State.End, Key.ButtonL1) send(State.End, Key.ButtonR3)
 	is(W.IsOpen(), true, "L1 + R3 opens it")
@@ -158,11 +148,11 @@ h.test(function()
 	frames(2)
 	local surface = root:find("XboxMenu_VR_board")
 	local board = surface.Adornee
-	is(`{surface.Enabled} {frame.Size.X.Offset} {frame:find("Corner").Visible}`, "true 1000 false", "on a board of its own")
+	is(`{surface.Enabled} {size(frame)}`, "true 1000 562", "on a board of its own")
 	is(math.abs((board.Position - eyes).Magnitude - 2.3) < 0.1 and board.Position.Z < -2, true, "in front of the player")
-	frame.fake.AbsolutePosition, frame.fake.AbsoluteSize = V2.new(12, 78), V2.new(1000, 611)
+	frame.fake.AbsolutePosition, frame.fake.AbsoluteSize = V2.new(12, 103), V2.new(1000, 562)
 	local mover = surface:find("Mover")
-	mover.fake.AbsolutePosition, mover.fake.AbsoluteSize = V2.new(414, 689), V2.new(196, 36)
+	mover.fake.AbsolutePosition, mover.fake.AbsoluteSize = V2.new(414, 665), V2.new(196, 36)
 	local function point(on, x, y, hand) -- that hand at that place on a board
 		local to = on.CFrame * V3.new(-(x / 1024 - 0.5) * on.Size.X, (0.5 - y / 768) * on.Size.Y, 0)
 		vr.hands[hand or "RightHand"] = CF.lookAt(V3.new(if hand == "LeftHand" then -0.3 else 0.3, 4.6, 0), to)
@@ -261,49 +251,10 @@ h.test(function()
 	frames(1)
 	is(keySurface.Enabled, false, "and it is gone")
 
-	-- --- with a panel of drawer-ui ---
-	local function panel()
-		local made = { tabs = {}, buttons = {}, toasts = 0, open = false, Gui = env.Instance.new("ScreenGui") }
-		function made:IsOpen() return self.open end
-		function made:Close() self.open = false end
-		function made:Toast() self.toasts += 1 end
-		function made:AddTab(options)
-			table.insert(self.tabs, options.Name)
-			return { AddLabel = function() end, AddButton = function(_, o) self.buttons[o.Name] = o.Callback end }
-		end
-		return made
-	end
-	local one = panel()
-	h.genv.DrawerUIWindows = { one = one }
-	task.wait(2.2)
-	is(table.concat(one.tabs, " "), "Xbox menu", "a panel that comes later gets a tab, once")
-	one.open = true
-	frames(1)
-	is(W.IsOpen(), false, "in VR the panel takes its place")
-	one.buttons.Games()
-	is(`{W.IsOpen()} {one.open}`, "true false", "a button in the tab opens it, in the place of the panel")
-	frames(1)
-	is(W.IsOpen(), true, "and it stays")
-	W.Close()
-	one.open = true
-	W.Open()
-	is(`{W.IsOpen()} {one.open}`, "true false", "so does the shortcut")
-	start()
-	task.wait(1.2)
-	is(#one.tabs, 1, "run again, there is still one tab")
-	W.Close()
-	one.buttons["Avatar editor"]()
-	is(W.IsOpen(), true, "which opens the new menu")
-	W.Destroy()
-	one.buttons.Friends()
-	is(`{one.toasts} {h.genv.XboxMenuGo}`, "1 nil", "without a menu it says so")
-	start()
-	h.genv.DrawerUIWindows = nil
-
 	-- --- the headset is taken off ---
 	vr.VREnabled = false
 	vr.changed:Fire()
-	is(`{root:find("XboxMenu_VR_board")} {frame.Visible} {frame.Size.X.Offset} {h.steps["XboxMenu/Board"]}`, "nil true 650 nil", "it is on the screen again")
+	is(`{root:find("XboxMenu_VR_board")} {frame.Visible} {frame.Size.X.Offset} {h.steps["XboxMenu/Board"]}`, "nil true 1000 nil", "it is on the screen again")
 	W.Destroy()
 	is(`{#root:GetChildren()} {h.frame:Count()} {#h.camera:GetChildren()}`, "0 0 0", "nothing is left")
 end)

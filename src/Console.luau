@@ -44,7 +44,7 @@ export type Context = App & {
 }
 export type Console = {
 	Content: Frame, -- goes into a window
-	Fit: (width: number) -> (), -- of that window
+	Fit: (size: Vector2) -> (), -- of that window
 	Go: (tab: string) -> (), -- "Editor": that of the avatar
 	Step: (by: number) -> (), -- to another tab
 	Back: () -> boolean, -- one page. false: it is on the first one
@@ -120,6 +120,7 @@ local FOCUS = eased(0.2)
 local SIDE = eased(0.25, nil, Enum.EasingDirection.InOut)
 local TOOLS = eased(0.2, nil, Enum.EasingDirection.InOut) -- of the avatar editor
 local CAMERA = eased(0.5, nil, Enum.EasingDirection.InOut)
+local FADE = 1.5 -- seconds, of the music
 
 local pictures: { [string]: string } = {}
 -- One of the app's own pictures, or nil
@@ -201,7 +202,10 @@ end
 
 function Console.New(context: Context): Console
 	local content = frame(nil, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Console", ClipsDescendants = true, BackgroundTransparency = 0, BackgroundColor3 = NAVY })
-	local canvas = frame(content, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Canvas" })
+	-- In the middle. On a screen of another shape, only the world and the background reach the edges
+	local canvas = frame(content, 0, 0, Console.Size.X, Console.Size.Y, {
+		Name = "Canvas", ClipsDescendants = true, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	})
 	local scale = make("UIScale", {}, canvas)
 	make("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(120, 130, 150)) }, content)
 	local world: Scenery.World? = nil
@@ -209,23 +213,25 @@ function Console.New(context: Context): Console
 	local function paintWorld()
 		if context.moving() and not world and Scenery.Has("City") then
 			local new = Scenery.World(context.shown, context.still)
-			new.Frame.ZIndex, new.Frame.Parent = 0, canvas
+			new.Frame.ZIndex, new.Frame.Parent = 0, content
 			world = new
 		end
 		if world then
 			world.Frame.Visible = context.moving() and not worldHidden
 		end
 	end
-	-- The old music, while the user sees the menu
+	-- The old music, while the user sees the menu. It fades in and out, also after the menu is closed
 	local tune = Files.Asset("music.ogg")
 	local listening: RBXScriptConnection? = nil
 	local function startMusic(id: string)
 		local sound = make("Sound", { Name = "Music", SoundId = id, Looped = true }, content) :: Sound
 		local playing = false
-		listening = RunService.Heartbeat:Connect(function()
+		local loud = 0 -- 0 to 1: how far it has faded in
+		listening = RunService.Heartbeat:Connect(function(seconds)
 			local percent = context.music()
-			sound.Volume = percent / 100
-			local wanted = percent > 0 and context.shown()
+			loud = math.clamp(loud + (if context.shown() then seconds else -seconds) / FADE, 0, 1)
+			sound.Volume = percent / 100 * (if loud < 0.5 then 2 * loud ^ 2 else 1 - 2 * (1 - loud) ^ 2)
+			local wanted = percent > 0 and loud > 0
 			if wanted ~= playing then
 				playing = wanted
 				if wanted then
@@ -260,7 +266,7 @@ function Console.New(context: Context): Console
 	end
 	local background = art("background")
 	if background then
-		image(canvas, background, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Background", ZIndex = -1 })
+		image(content, background, 0, 0, 0, 0, { Name = "Background", ZIndex = -1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Crop })
 	end
 
 	-- Every page comes in from the right and fades in. In a CanvasGroup only meanwhile: that can blur text
@@ -2044,9 +2050,9 @@ function Console.New(context: Context): Console
 
 	return {
 		Content = content,
-		Fit = function(width)
-			scale.Scale = width / Console.Size.X
-			content.Size = UDim2.fromOffset(width, width * Console.Size.Y / Console.Size.X)
+		Fit = function(size)
+			scale.Scale = math.min(size.X / Console.Size.X, size.Y / Console.Size.Y)
+			content.Size = UDim2.fromOffset(size.X, size.Y)
 		end,
 		Go = function(tab)
 			if not begun then -- not before: the world is large

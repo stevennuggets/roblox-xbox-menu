@@ -4,6 +4,8 @@ local AvatarEditorService = game:GetService("AvatarEditorService")
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 
+local Games = require("./Games")
+
 local Avatar = {}
 
 export type Item = { id: number, name: string, kind: string } -- kind: of Enum.AvatarAssetType
@@ -168,16 +170,18 @@ end
 
 -- Roblox asks the player first. Returns whether it was done
 local function ask(completed: any, prompt: () -> ()): boolean
-	local asker = coroutine.running()
-	local connection = completed:Once(function(result: Enum.AvatarPromptResult)
-		task.spawn(asker, result == Enum.AvatarPromptResult.Success)
+	return Games.Ask(function()
+		local asker = coroutine.running()
+		local connection = completed:Once(function(result: Enum.AvatarPromptResult)
+			task.spawn(asker, result == Enum.AvatarPromptResult.Success)
+		end)
+		local ok, problem = pcall(prompt)
+		if not ok then
+			connection:Disconnect()
+			error(problem, 0)
+		end
+		return (coroutine.yield() :: any) :: boolean
 	end)
-	local ok, problem = pcall(prompt)
-	if not ok then
-		connection:Disconnect()
-		error(problem, 0)
-	end
-	return coroutine.yield()
 end
 
 -- Whether that game is one of the player's favorites. Roblox keeps them with those for avatar items. place: its first one

@@ -233,10 +233,30 @@ function Games.Friends(online: boolean?): { Friend }
 	return friends
 end
 
+-- Set by the window: Roblox draws its questions below the menu, so that steps aside for them
+Games.Aside = (nil :: any) :: ((on: boolean) -> ())?
+-- question: shows one of Roblox's, and waits for the answer
+function Games.Ask<T>(question: () -> T): T
+	local aside = Games.Aside
+	if aside then
+		aside(true)
+	end
+	local ok, answer = pcall(question)
+	if aside then
+		aside(false)
+	end
+	if not ok then
+		error(answer, 0)
+	end
+	return answer
+end
+
 -- Roblox asks for a like or a dislike of the game this runs in. There is no way to rate another one.
 -- Returns whether the player did it
 function Games.Rate(): boolean
-	local result = (SocialService :: any):PromptRateExperienceAsync().Name
+	local result = Games.Ask(function()
+		return (SocialService :: any):PromptRateExperienceAsync().Name
+	end)
 	if result == "NotAllowed" or result == "Failed" then
 		error("Roblox doesn't let you rate this game now", 0)
 	end

@@ -1,6 +1,6 @@
 # roblox-xbox-menu
 
-Roblox's main menu as it was on the Xbox One in 2019, in a window inside any game, or on a board in front of you in VR: Home, Avatar, Games, Friends, a search, a page for each game, and the avatar editor. For executors, with mouse, gamepad and VR.
+Roblox's main menu as it was on the Xbox One in 2019, over the whole screen inside any game, or on a board in front of you in VR: Home, Avatar, Games, Friends, a search, a page for each game, and the avatar editor. For executors, with mouse, gamepad and VR.
 
 It needs no other script. This is not made by Roblox.
 
@@ -13,18 +13,16 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.1.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.2.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
 `Start` returns a table with the functions `Open`, `Close`, `Toggle`, `IsOpen` and `Destroy`. Up to v1.1.0 this was a part of a [drawer-ui](https://github.com/stevennuggets/roblox-drawer-ui) window, with `Menu.AddTo(Window)`. That is gone.
 
-If another script runs drawer-ui, its panel gets a tab "Xbox menu" by itself, a second or two later. Its buttons open the menu, and close the panel. In VR only one of the two is open at a time, as both are in front of you.
-
-Drag its header to move it and its corner to resize it. On a gamepad, the shoulder buttons switch its tabs, B goes back, the right stick moves the slider with the focus, scrolls, or turns the avatar, and X and Y do what the bottom of the page says. These two can be clicked as well.
+The × in the corner closes it too, and so does opening Roblox's own menu. While Roblox asks you something, the menu goes behind that. On a screen that isn't 16:9, the pages are in the middle. On a gamepad, the shoulder buttons switch its tabs, B goes back, the right stick moves the slider with the focus, scrolls, or turns the avatar, and X and Y do what the bottom of the page says. These two can be clicked as well.
 
 - To choose another shortcut, press "Settings" at the bottom of Home, then "Shortcut", then a key, or at least two gamepad buttons together. Backspace turns it off. Then run the line again to open the menu.
-- In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it or on its header, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
+- In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
 - With a gamepad or in VR, a keyboard opens to search. On a gamepad, X is Backspace, Y space, the left trigger Shift, the right one Enter, LB and RB move the cursor, and B closes it. In VR, point at a key and pull the trigger or press A. The bar below the keyboard moves it. "Paste" needs an executor with `getclipboard`: in others, that key is called Clear and empties the text.
 - "Play" and "Join" leave the game for another one. Some games don't allow that. Then the link to the game is copied.
 - Roblox asks before the avatar is saved. Most games show the new one after a respawn or a rejoin.
@@ -43,9 +41,9 @@ They belong to Roblox and aren't in here. Without them there are simple pictures
 - `room.rbxm`: the room of the avatar editor
 - `music.ogg`, and the sounds: `ButtonPress.mp3` and the others in `EFFECTS` in `src/Console.luau`
 
-With these files, "Settings" at the bottom of Home also switches the worlds off, which helps a slow computer, and sets how loud the music and the sounds are. The worlds stand still with "Reduce Motion" in Roblox's own settings.
+With these files, "Settings" at the bottom of Home also switches the worlds off, which helps a slow computer, and sets how loud the music and the sounds are. The music fades in and out as the menu opens and closes. The worlds stand still with "Reduce Motion" in Roblox's own settings.
 
-`saved.json` in the same folder is what the menu remembers: these settings, the shortcut, where its window is, and "Recently Played".
+`saved.json` in the same folder is what the menu remembers: these settings, the shortcut, where its board is in VR, and "Recently Played".
 
 ## Source
 
@@ -53,12 +51,11 @@ With these files, "Settings" at the bottom of Home also switches the worlds off,
 
 | File | What it does |
 |---|---|
-| `Menu.luau` | `Start`: puts the menu into its window |
-| `Window.luau` | the window, the shortcut, the mouse and the gamepad |
+| `Menu.luau` | `Start`: puts it all together |
+| `Window.luau` | what it is in: the screen or a board, the shortcut, the mouse and the gamepad |
 | `Board.luau` | the boards in VR |
 | `Pad.luau` | what the gamepad is on |
 | `Keyboard.luau` | the keyboard on the screen |
-| `Drawer.luau` | the tab in the panel of drawer-ui, if there is one |
 | `Cursor.luau` | shows the mouse in games that hide it |
 | `Console.luau` | the pages |
 | `Avatar.luau` | what the avatar wears, for the editor |

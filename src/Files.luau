@@ -15,7 +15,6 @@ export type Saved = {
 	sounds: number,
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
-	spot: { x: number, y: number, width: number }?, -- where the window is on the screen
 	board: { number }?, -- in VR, see Board.luau
 	keys: { number }?, -- its keyboard
 	visited: { Visited }, -- the games this ran in, the last one first
@@ -62,9 +61,7 @@ function Files.Load(): Saved
 			table.insert(visited, { universe = one.universe, place = one.place, name = one.name })
 		end
 	end
-	local spot: any = if type(found.spot) == "table" then found.spot else {}
 	return {
-		spot = if numbers({ spot.x, spot.y, spot.width }, 3) then { x = spot.x, y = spot.y, width = spot.width } else nil,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
