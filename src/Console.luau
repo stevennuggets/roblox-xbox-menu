@@ -47,6 +47,8 @@ export type Context = App & {
 	setMute: (on: boolean) -> (),
 	classic: () -> string?, -- one of Classic.Modes. nil: this executor can't
 	setClassic: (mode: string) -> (),
+	health: () -> boolean, -- its health bar is always there
+	setHealth: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -87,6 +89,8 @@ local PLAY, PLAY_HOT = Color3.fromRGB(2, 163, 77), Color3.fromRGB(63, 198, 121)
 local GREEN, RED = Color3.fromRGB(2, 183, 87), Color3.fromRGB(216, 104, 104)
 local LIGHT = Color3.fromRGB(184, 184, 184)
 local LINE = Color3.fromRGB(78, 78, 78)
+local DIM = Color3.fromRGB(128, 128, 128)
+local ENABLED, DISABLED = Color3.new(0, 0.9, 0), Color3.new(0.9, 0, 0)
 local DARK = Color3.fromRGB(25, 25, 25)
 local OK = Color3.fromRGB(0, 162, 255)
 local WRONG = "An Error Occurred" -- the title for all that has none of its own
@@ -1994,6 +1998,66 @@ function Console.New(context: Context): Console
 			done()
 		end))
 	end
+	local function classicOf(): number
+		return table.find(Classic.Modes, context.classic() or "") or 1
+	end
+	-- Looks like the app's page for playing with other platforms. left: once it is closed
+	local function openClassic(left: () -> ())
+		local screen = open("Old Roblox UI")
+		screen.left = left
+		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Classic" })
+		-- count: how many buttons it has. Returns the words below them, too
+		local function column(x: number, title: string, count: number): (Frame, TextLabel)
+			local new = frame(page, x, 275, 765, 630, { Name = title })
+			text(new, title, 28, 26, -4, 520, 30, { TextYAlignment = Enum.TextYAlignment.Bottom })
+			return new, text(new, "", 24, 26, 50 + count * 85, 520, 110, {
+				Name = "About", Font = BOLD, TextColor3 = DIM, TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER, TextYAlignment = Enum.TextYAlignment.Top,
+			})
+		end
+		local function status(parent: Instance, name: string, index: number, run: () -> ()): (TextLabel, Frame)
+			local new = button(parent, name, 26, 46 + (index - 1) * 85, 520, 75)
+			new.BackgroundTransparency = 0.25
+			round(new, 4)
+			local dot = filled(new, 20, 21, 32, 32, WHITE)
+			dot.Name = "Dot"
+			round(dot, 16)
+			pressable(new, 4, run)
+			return text(new, name, 36, 72, 0, 440, 75, { Name = "State" }), dot
+		end
+		local modes, about = column(75, "Version", #Classic.Modes)
+		local dots: { Frame } = {}
+		local function showMode()
+			local now = classicOf()
+			for index, dot in dots do
+				dot.BackgroundColor3 = if index == now then ENABLED else WHITE
+			end
+			about.Text = CLASSIC[now]
+		end
+		for index, mode in Classic.Modes do
+			local _, dot = status(modes, mode, index, function()
+				if index ~= classicOf() then
+					context.setClassic(mode)
+					showMode()
+				end
+			end)
+			dots[index] = dot
+		end
+		showMode()
+		filled(page, 840, 275, 2, 615, Color3.fromRGB(151, 151, 151))
+		local health, more = column(840, "Always Show Health Bar", 1)
+		local showHealth: () -> ()
+		local state, light = status(health, "Health", 1, function()
+			context.setHealth(not context.health())
+			showHealth()
+		end)
+		function showHealth()
+			local on = context.health()
+			state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
+			more.Text = if on then "The old health bar is always there. Games with their own then have two" else "Games can hide the old health bar, as they could back then"
+		end
+		showHealth()
+		context.focus(page)
+	end
 	local function openSettings()
 		local screen = open("Settings")
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Settings" })
@@ -2024,20 +2088,24 @@ function Console.New(context: Context): Console
 				new.BackgroundTransparency = if on then 0.5 else 0.75
 			end)
 		end
-		-- Each press takes the next one. say: which it is, and more about it
-		local function choice(name: string, say: () -> (string, string), after: () -> ())
+		-- say: which it is, and more about it. after: when it is pressed. Returns what writes that again
+		local function choice(name: string, say: () -> (string, string), after: () -> ()): () -> ()
 			local new, state = box(name)
 			local whole = button(new, name, 0, 0, 394, 612)
 			whole.BackgroundTransparency = 1
 			state.Name, state.TextSize = "State", 72
 			local about = text(new, "", 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
-			state.Text, about.Text = say()
+			local function write()
+				state.Text, about.Text = say()
+			end
+			write()
 			pressable(whole, 0, function()
 				after()
-				state.Text, about.Text = say()
+				write()
 			end, function(on)
 				new.BackgroundTransparency = if on then 0.5 else 0.75
 			end)
+			return write
 		end
 		choice("Background", function()
 			local now = BACKGROUNDS[backgroundOf()]
@@ -2064,14 +2132,12 @@ function Console.New(context: Context): Console
 		end
 		switch("Mute game", "Only the menu makes sounds while it is open", context.mute, context.setMute)
 		if context.classic() then
-			local function modeOf(): number
-				return table.find(Classic.Modes, context.classic() or "") or 1
-			end
-			choice("Old Roblox UI", function()
-				local index = modeOf()
+			local write: () -> ()
+			write = choice("Old Roblox UI", function()
+				local index = classicOf()
 				return Classic.Modes[index], CLASSIC[index]
 			end, function()
-				context.setClassic(Classic.Modes[modeOf() % #Classic.Modes + 1])
+				openClassic(write)
 			end)
 		end
 		if context.auto() ~= nil then

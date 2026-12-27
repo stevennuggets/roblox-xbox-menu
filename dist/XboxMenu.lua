@@ -17,6 +17,7 @@ type Saved = {
 	sounds: number,
 	mute: boolean, -- the game makes no sound while the menu is open
 	classic: string, -- Roblox's old UI in the game: one of Classic.Modes
+	health: boolean, -- its health bar is there too if the game hides that
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	board: { number }?, -- in VR, see Board.luau
@@ -68,7 +69,7 @@ function Files.Load(): Saved
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}
@@ -1929,6 +1930,101 @@ end
 return Leaderboard
 end)()
 
+local Cursor = (function()
+-- Shows and frees the mouse while the menu is open, also in games that hide it or lock it to the middle.
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
+
+local Cursor = {}
+
+type Rule = { of: any?, property: string, blocks: (value: any) -> boolean, free: any }
+local RULES: { Rule } = {
+	{
+		-- Shows it whatever the game sets. Only executors may use this one.
+		property = "OverrideMouseIconBehavior",
+		blocks = function(value)
+			return value == Enum.OverrideMouseIconBehavior.None -- not ForceHide: Roblox does that for a gamepad
+		end,
+		free = Enum.OverrideMouseIconBehavior.ForceShow,
+	},
+	{
+		property = "MouseIconEnabled",
+		blocks = function(value)
+			return value == false
+		end,
+		free = true,
+	},
+	{
+		property = "MouseIcon", -- a crosshair, or an empty picture
+		blocks = function(value)
+			return value ~= ""
+		end,
+		free = "",
+	},
+	{
+		property = "MouseBehavior", -- not LockCurrentPosition: that is the camera turning with the right button
+		blocks = function(value)
+			return value == Enum.MouseBehavior.LockCenter
+		end,
+		free = Enum.MouseBehavior.Default,
+	},
+	{
+		of = VRService,
+		property = "LaserPointer", -- what one points with in VR
+		blocks = function(value)
+			return value == Enum.VRLaserPointerMode.Disabled
+		end,
+		free = Enum.VRLaserPointerMode.Pointer,
+	},
+}
+
+function Cursor.New(): (hold: boolean) -> ()
+	local input = UserInputService :: any
+	local connections: { RBXScriptConnection } = {}
+	local games: { [string]: any } = {} -- what the game last set, to give back
+
+	return function(hold)
+		if hold == (#connections > 0) then
+			return
+		end
+		if hold then
+			local function free(rule: Rule)
+				local object = rule.of or input
+				local value = object[rule.property]
+				if rule.blocks(value) then
+					games[rule.property] = value
+					object[rule.property] = rule.free
+				end
+			end
+			-- Many games set these again every frame, and MouseIconEnabled doesn't tell when it changes
+			local function freeAll()
+				for _, rule in RULES do
+					pcall(free, rule) -- fails for what this script may not use
+				end
+			end
+			table.insert(connections, RunService.RenderStepped:Connect(freeAll))
+			table.insert(connections, UserInputService:GetPropertyChangedSignal("MouseBehavior"):Connect(freeAll))
+			freeAll()
+		else
+			for _, connection in connections do
+				connection:Disconnect()
+			end
+			table.clear(connections)
+			for _, rule in RULES do
+				local object, value = rule.of or input, games[rule.property]
+				if value ~= nil and object[rule.property] == rule.free then -- else it was changed since
+					object[rule.property] = value
+				end
+			end
+			table.clear(games)
+		end
+	end
+end
+
+return Cursor
+end)()
+
 local Hub = (function()
 -- Roblox's old menu in the game: settings, help, the players, leaving and resetting.
 local CaptureService: any = game:GetService("CaptureService")
@@ -1998,6 +2094,7 @@ function Hub.New(host: Host): Hub
 	local me = Players.LocalPlayer :: Player
 	local settings_: any = (UserSettings() :: any):GetService("UserGameSettings")
 	local clip = Kit.New("Frame", host.root, { Name = "Hub", Size = UDim2.fromScale(1, 1), ClipsDescendants = true, ZIndex = 5 })
+	local holdCursor = Cursor.New() -- in first person the mouse is locked
 	local open, asking = false, false -- asking: whether to leave or reset
 	local connections: { RBXScriptConnection } = {} -- while it is open
 	local steps: { [GuiObject]: { step: (by: number) -> (), goesOn: boolean } } = {} -- what left and right change
@@ -2502,8 +2599,8 @@ function Hub.New(host: Host): Hub
 		pcall(function()
 			(UserInputService :: any).OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.None
 		end)
+		holdCursor(false)
 		local old = shield
-		old.Modal.Modal = false
 		Kit.Tween(old, 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = HIDDEN }).Completed:Once(function()
 			old:Destroy()
 		end)
@@ -2547,7 +2644,6 @@ function Hub.New(host: Host): Hub
 	local function build()
 		shield = Kit.New("Frame", clip, { Name = "Shield", Position = HIDDEN, Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(41, 41, 41), BackgroundTransparency = 0.2, Active = true })
 		Kit.Trap(shield)
-		Kit.New("TextButton", shield, { Name = "Modal", Position = UDim2.new(0, 0, 1, -1), Size = UDim2.fromScale(1, 1), Modal = true, Selectable = false }) -- lets go of the mouse
 		view = Kit.New("ScrollingFrame", shield, { Name = "View", ClipsDescendants = true, Selectable = false, ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 12 })
 		bar = Kit.New("ImageLabel", shield, { Name = "Bar", Size = UDim2.fromOffset(WIDE, BAR), Image = Kit.Picture("Settings/MenuBarAssets/MenuBackground.png"), ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(4, 4, 6, 6) })
 		foot = Kit.New("Frame", shield, { Name = "Foot", Size = UDim2.fromOffset(WIDE, BAR) })
@@ -2665,6 +2761,7 @@ function Hub.New(host: Host): Hub
 			end)
 		end
 		mouse()
+		holdCursor(true)
 		on(UserInputService.LastInputTypeChanged, mouse)
 		host.changed(true)
 	end
@@ -2895,8 +2992,8 @@ function Classic.ColorOf(health: number): Color3
 	return Color3.new(sum.X, sum.Y, sum.Z)
 end
 
--- mode: one of Classic.Modes, but not "Off". Returns what takes it away again
-function Classic.Start(mode: string, menu: Menu): () -> ()
+-- mode: one of Classic.Modes, but not "Off". healthy: whether the health bar is there too if the game hides it. Returns what takes it all away again
+function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> ()
 	local xbox = mode == "Xbox 2019"
 	local me = Players.LocalPlayer :: Player
 	local gui = Kit.New("ScreenGui", nil, { Name = "OldRobloxUI", ResetOnSpawn = false, DisplayOrder = ORDER, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
@@ -3073,7 +3170,7 @@ function Classic.Start(mode: string, menu: Menu): () -> ()
 		if now ~= health then
 			local part = if most > 0 then math.clamp(now / most, 0, 1) else 0
 			fill.Size, fill.BackgroundColor3 = UDim2.fromScale(part, 1), Classic.ColorOf(part)
-			if health and health - now >= most * 0.05 and now ~= most and holder.Visible then
+			if health and health - now >= most * 0.05 and now ~= most and core("Health") then
 				hurt()
 			end
 			health = now
@@ -3171,7 +3268,7 @@ function Classic.Start(mode: string, menu: Menu): () -> ()
 				end
 			end
 		end
-		holder.Visible = core("Health")
+		holder.Visible = healthy() or core("Health")
 		if xbox then
 			local first = board.stats[1]
 			stat.Visible, stat.Position = first ~= nil and scores, UDim2.fromOffset(0, if holder.Visible then 54 else 0)
@@ -3360,6 +3457,8 @@ type Context = App & {
 	setMute: (on: boolean) -> (),
 	classic: () -> string?, -- one of Classic.Modes. nil: this executor can't
 	setClassic: (mode: string) -> (),
+	health: () -> boolean, -- its health bar is always there
+	setHealth: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -3400,6 +3499,8 @@ local PLAY, PLAY_HOT = Color3.fromRGB(2, 163, 77), Color3.fromRGB(63, 198, 121)
 local GREEN, RED = Color3.fromRGB(2, 183, 87), Color3.fromRGB(216, 104, 104)
 local LIGHT = Color3.fromRGB(184, 184, 184)
 local LINE = Color3.fromRGB(78, 78, 78)
+local DIM = Color3.fromRGB(128, 128, 128)
+local ENABLED, DISABLED = Color3.new(0, 0.9, 0), Color3.new(0.9, 0, 0)
 local DARK = Color3.fromRGB(25, 25, 25)
 local OK = Color3.fromRGB(0, 162, 255)
 local WRONG = "An Error Occurred" -- the title for all that has none of its own
@@ -5307,6 +5408,66 @@ function Console.New(context: Context): Console
 			done()
 		end))
 	end
+	local function classicOf(): number
+		return table.find(Classic.Modes, context.classic() or "") or 1
+	end
+	-- Looks like the app's page for playing with other platforms. left: once it is closed
+	local function openClassic(left: () -> ())
+		local screen = open("Old Roblox UI")
+		screen.left = left
+		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Classic" })
+		-- count: how many buttons it has. Returns the words below them, too
+		local function column(x: number, title: string, count: number): (Frame, TextLabel)
+			local new = frame(page, x, 275, 765, 630, { Name = title })
+			text(new, title, 28, 26, -4, 520, 30, { TextYAlignment = Enum.TextYAlignment.Bottom })
+			return new, text(new, "", 24, 26, 50 + count * 85, 520, 110, {
+				Name = "About", Font = BOLD, TextColor3 = DIM, TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER, TextYAlignment = Enum.TextYAlignment.Top,
+			})
+		end
+		local function status(parent: Instance, name: string, index: number, run: () -> ()): (TextLabel, Frame)
+			local new = button(parent, name, 26, 46 + (index - 1) * 85, 520, 75)
+			new.BackgroundTransparency = 0.25
+			round(new, 4)
+			local dot = filled(new, 20, 21, 32, 32, WHITE)
+			dot.Name = "Dot"
+			round(dot, 16)
+			pressable(new, 4, run)
+			return text(new, name, 36, 72, 0, 440, 75, { Name = "State" }), dot
+		end
+		local modes, about = column(75, "Version", #Classic.Modes)
+		local dots: { Frame } = {}
+		local function showMode()
+			local now = classicOf()
+			for index, dot in dots do
+				dot.BackgroundColor3 = if index == now then ENABLED else WHITE
+			end
+			about.Text = CLASSIC[now]
+		end
+		for index, mode in Classic.Modes do
+			local _, dot = status(modes, mode, index, function()
+				if index ~= classicOf() then
+					context.setClassic(mode)
+					showMode()
+				end
+			end)
+			dots[index] = dot
+		end
+		showMode()
+		filled(page, 840, 275, 2, 615, Color3.fromRGB(151, 151, 151))
+		local health, more = column(840, "Always Show Health Bar", 1)
+		local showHealth: () -> ()
+		local state, light = status(health, "Health", 1, function()
+			context.setHealth(not context.health())
+			showHealth()
+		end)
+		function showHealth()
+			local on = context.health()
+			state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
+			more.Text = if on then "The old health bar is always there. Games with their own then have two" else "Games can hide the old health bar, as they could back then"
+		end
+		showHealth()
+		context.focus(page)
+	end
 	local function openSettings()
 		local screen = open("Settings")
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Settings" })
@@ -5337,20 +5498,24 @@ function Console.New(context: Context): Console
 				new.BackgroundTransparency = if on then 0.5 else 0.75
 			end)
 		end
-		-- Each press takes the next one. say: which it is, and more about it
-		local function choice(name: string, say: () -> (string, string), after: () -> ())
+		-- say: which it is, and more about it. after: when it is pressed. Returns what writes that again
+		local function choice(name: string, say: () -> (string, string), after: () -> ()): () -> ()
 			local new, state = box(name)
 			local whole = button(new, name, 0, 0, 394, 612)
 			whole.BackgroundTransparency = 1
 			state.Name, state.TextSize = "State", 72
 			local about = text(new, "", 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
-			state.Text, about.Text = say()
+			local function write()
+				state.Text, about.Text = say()
+			end
+			write()
 			pressable(whole, 0, function()
 				after()
-				state.Text, about.Text = say()
+				write()
 			end, function(on)
 				new.BackgroundTransparency = if on then 0.5 else 0.75
 			end)
+			return write
 		end
 		choice("Background", function()
 			local now = BACKGROUNDS[backgroundOf()]
@@ -5377,14 +5542,12 @@ function Console.New(context: Context): Console
 		end
 		switch("Mute game", "Only the menu makes sounds while it is open", context.mute, context.setMute)
 		if context.classic() then
-			local function modeOf(): number
-				return table.find(Classic.Modes, context.classic() or "") or 1
-			end
-			choice("Old Roblox UI", function()
-				local index = modeOf()
+			local write: () -> ()
+			write = choice("Old Roblox UI", function()
+				local index = classicOf()
 				return Classic.Modes[index], CLASSIC[index]
 			end, function()
-				context.setClassic(Classic.Modes[modeOf() % #Classic.Modes + 1])
+				openClassic(write)
 			end)
 		end
 		if context.auto() ~= nil then
@@ -5591,101 +5754,6 @@ function Console.New(context: Context): Console
 end
 
 return Console
-end)()
-
-local Cursor = (function()
--- Shows and frees the mouse while the menu is open, also in games that hide it or lock it to the middle.
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local VRService = game:GetService("VRService")
-
-local Cursor = {}
-
-type Rule = { of: any?, property: string, blocks: (value: any) -> boolean, free: any }
-local RULES: { Rule } = {
-	{
-		-- Shows it whatever the game sets. Only executors may use this one.
-		property = "OverrideMouseIconBehavior",
-		blocks = function(value)
-			return value == Enum.OverrideMouseIconBehavior.None -- not ForceHide: Roblox does that for a gamepad
-		end,
-		free = Enum.OverrideMouseIconBehavior.ForceShow,
-	},
-	{
-		property = "MouseIconEnabled",
-		blocks = function(value)
-			return value == false
-		end,
-		free = true,
-	},
-	{
-		property = "MouseIcon", -- a crosshair, or an empty picture
-		blocks = function(value)
-			return value ~= ""
-		end,
-		free = "",
-	},
-	{
-		property = "MouseBehavior", -- not LockCurrentPosition: that is the camera turning with the right button
-		blocks = function(value)
-			return value == Enum.MouseBehavior.LockCenter
-		end,
-		free = Enum.MouseBehavior.Default,
-	},
-	{
-		of = VRService,
-		property = "LaserPointer", -- what one points with in VR
-		blocks = function(value)
-			return value == Enum.VRLaserPointerMode.Disabled
-		end,
-		free = Enum.VRLaserPointerMode.Pointer,
-	},
-}
-
-function Cursor.New(): (hold: boolean) -> ()
-	local input = UserInputService :: any
-	local connections: { RBXScriptConnection } = {}
-	local games: { [string]: any } = {} -- what the game last set, to give back
-
-	return function(hold)
-		if hold == (#connections > 0) then
-			return
-		end
-		if hold then
-			local function free(rule: Rule)
-				local object = rule.of or input
-				local value = object[rule.property]
-				if rule.blocks(value) then
-					games[rule.property] = value
-					object[rule.property] = rule.free
-				end
-			end
-			-- Many games set these again every frame, and MouseIconEnabled doesn't tell when it changes
-			local function freeAll()
-				for _, rule in RULES do
-					pcall(free, rule) -- fails for what this script may not use
-				end
-			end
-			table.insert(connections, RunService.RenderStepped:Connect(freeAll))
-			table.insert(connections, UserInputService:GetPropertyChangedSignal("MouseBehavior"):Connect(freeAll))
-			freeAll()
-		else
-			for _, connection in connections do
-				connection:Disconnect()
-			end
-			table.clear(connections)
-			for _, rule in RULES do
-				local object, value = rule.of or input, games[rule.property]
-				if value ~= nil and object[rule.property] == rule.free then -- else it was changed since
-					object[rule.property] = value
-				end
-			end
-			table.clear(games)
-		end
-	end
-end
-
-return Cursor
 end)()
 
 local Board = (function()
@@ -7608,7 +7676,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.6.0"
+Menu.Version = "2.7.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -7656,7 +7724,9 @@ function Menu.Start(quietly: boolean?): Window.Window
 			stop()
 		end
 		if saved.classic ~= "Off" and table.find(Classic.Modes, saved.classic) and Classic.Works() then
-			stopClassic = Classic.Start(saved.classic, window)
+			stopClassic = Classic.Start(saved.classic, window, function()
+				return saved.health
+			end)
 		end
 	end
 	window = Window.New(saved, save, function(app)
@@ -7704,6 +7774,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 			saved.classic = mode
 			save()
 			showClassic()
+		end
+		context.health = function()
+			return saved.health
+		end
+		context.setHealth = function(on: boolean)
+			saved.health = on
+			save()
 		end
 		context.shortcut = function()
 			return saved.key, saved.pad

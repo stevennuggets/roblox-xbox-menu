@@ -55,8 +55,8 @@ function Classic.ColorOf(health: number): Color3
 	return Color3.new(sum.X, sum.Y, sum.Z)
 end
 
--- mode: one of Classic.Modes, but not "Off". Returns what takes it away again
-function Classic.Start(mode: string, menu: Menu): () -> ()
+-- mode: one of Classic.Modes, but not "Off". healthy: whether the health bar is there too if the game hides it. Returns what takes it all away again
+function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> ()
 	local xbox = mode == "Xbox 2019"
 	local me = Players.LocalPlayer :: Player
 	local gui = Kit.New("ScreenGui", nil, { Name = "OldRobloxUI", ResetOnSpawn = false, DisplayOrder = ORDER, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
@@ -233,7 +233,7 @@ function Classic.Start(mode: string, menu: Menu): () -> ()
 		if now ~= health then
 			local part = if most > 0 then math.clamp(now / most, 0, 1) else 0
 			fill.Size, fill.BackgroundColor3 = UDim2.fromScale(part, 1), Classic.ColorOf(part)
-			if health and health - now >= most * 0.05 and now ~= most and holder.Visible then
+			if health and health - now >= most * 0.05 and now ~= most and core("Health") then
 				hurt()
 			end
 			health = now
@@ -331,7 +331,7 @@ function Classic.Start(mode: string, menu: Menu): () -> ()
 				end
 			end
 		end
-		holder.Visible = core("Health")
+		holder.Visible = healthy() or core("Health")
 		if xbox then
 			local first = board.stats[1]
 			stat.Visible, stat.Position = first ~= nil and scores, UDim2.fromOffset(0, if holder.Visible then 54 else 0)

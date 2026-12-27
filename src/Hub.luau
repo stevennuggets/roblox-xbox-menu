@@ -8,6 +8,7 @@ local SocialService = game:GetService("SocialService")
 local StarterGui: any = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
+local Cursor = require("./Cursor")
 local Files = require("./Files")
 local Kit = require("./Kit")
 
@@ -69,6 +70,7 @@ function Hub.New(host: Host): Hub
 	local me = Players.LocalPlayer :: Player
 	local settings_: any = (UserSettings() :: any):GetService("UserGameSettings")
 	local clip = Kit.New("Frame", host.root, { Name = "Hub", Size = UDim2.fromScale(1, 1), ClipsDescendants = true, ZIndex = 5 })
+	local holdCursor = Cursor.New() -- in first person the mouse is locked
 	local open, asking = false, false -- asking: whether to leave or reset
 	local connections: { RBXScriptConnection } = {} -- while it is open
 	local steps: { [GuiObject]: { step: (by: number) -> (), goesOn: boolean } } = {} -- what left and right change
@@ -573,8 +575,8 @@ function Hub.New(host: Host): Hub
 		pcall(function()
 			(UserInputService :: any).OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.None
 		end)
+		holdCursor(false)
 		local old = shield
-		old.Modal.Modal = false
 		Kit.Tween(old, 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = HIDDEN }).Completed:Once(function()
 			old:Destroy()
 		end)
@@ -618,7 +620,6 @@ function Hub.New(host: Host): Hub
 	local function build()
 		shield = Kit.New("Frame", clip, { Name = "Shield", Position = HIDDEN, Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(41, 41, 41), BackgroundTransparency = 0.2, Active = true })
 		Kit.Trap(shield)
-		Kit.New("TextButton", shield, { Name = "Modal", Position = UDim2.new(0, 0, 1, -1), Size = UDim2.fromScale(1, 1), Modal = true, Selectable = false }) -- lets go of the mouse
 		view = Kit.New("ScrollingFrame", shield, { Name = "View", ClipsDescendants = true, Selectable = false, ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 12 })
 		bar = Kit.New("ImageLabel", shield, { Name = "Bar", Size = UDim2.fromOffset(WIDE, BAR), Image = Kit.Picture("Settings/MenuBarAssets/MenuBackground.png"), ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(4, 4, 6, 6) })
 		foot = Kit.New("Frame", shield, { Name = "Foot", Size = UDim2.fromOffset(WIDE, BAR) })
@@ -736,6 +737,7 @@ function Hub.New(host: Host): Hub
 			end)
 		end
 		mouse()
+		holdCursor(true)
 		on(UserInputService.LastInputTypeChanged, mouse)
 		host.changed(true)
 	end

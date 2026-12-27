@@ -192,7 +192,16 @@ h.test(function()
 	here = { third, owner, me }
 
 	-- --- the settings ---
+	local Mouse = Enum.MouseBehavior
+	input.MouseBehavior = Mouse.LockCenter -- first person
 	is(press("Main", Key.Escape), SINK, "Escape opens the old menu")
+	is(input.MouseBehavior, Mouse.Default, "in first person, the mouse is free in it")
+	input.MouseBehavior = Mouse.LockCenter
+	is(input.MouseBehavior, Mouse.Default, "also if the game locks it again")
+	press("Main", Key.Escape)
+	is(`{input.MouseBehavior.Name} {input.OverrideMouseIconBehavior.Name}`, "LockCenter None", "closed, it is locked again")
+	input.MouseBehavior = Mouse.Default
+	press("Main", Key.Escape)
 	is(`{hub() ~= nil} {list.Visible} {bar.BackgroundTransparency}`, "true false 0", "the leaderboard hides, the bar is solid")
 	is(hub():find("Bar"):find("Players"):find("Line").Visible, true, "at the players")
 	press("HubKeys", Key.ButtonR1)
@@ -277,11 +286,30 @@ h.test(function()
 	is(box.Parent:find("State").Text, "PC 2016", "which one it is")
 	is(bound.OldUiMain ~= nil, true, "looking at the settings leaves Start, Escape and Tab ours")
 	click(box)
+	local page = pages:find("Classic")
+	click(page:find("Xbox 2019"))
 	is(bound.OldUiMain ~= nil, true, "choosing another one too")
-	is(`{box.Parent:find("State").Text} {root:find("OldRobloxUI"):find("Username")}`, "Xbox 2019 nil", "the other one")
+	is(`{root:find("OldRobloxUI"):find("Username")} {page:find("Xbox 2019"):find("Dot").BackgroundColor3 == Color3.new(0, 0.9, 0)} {page:find("PC 2016"):find("Dot").BackgroundColor3 == Color3.new(1, 1, 1)}`, "nil true true", "the other one")
+	local function healthy() look() return root:find("OldRobloxUI"):find("Health").Visible end
+	core.Health = false
+	is(`{page:find("Health"):find("State").Text} {healthy()}`, "Disabled false", "a game can hide the health bar")
+	click(page:find("Health"))
+	is(`{page:find("Health"):find("State").Text} {healthy()}`, "Enabled true", "unless the user always wants it")
+	body.Health = 100 look() body.Health = 20 look()
+	is(root:find("OldRobloxUI"):find("Hurt").Visible, false, "without the red screen, which the game hid too")
+	click(page:find("PC 2016"))
+	is(healthy(), true, "the same in the bar")
+	task.wait(0.6)
+	is(serde.decode("json", h.files["DrawerUI/xbox/saved.json"]).health, true, "it is remembered")
+	click(page:find("Health"))
+	is(healthy(), false, "and off again")
+	core.Health = true
+	click(page:find("Off"))
+	is(`{root:find("OldRobloxUI")} {today.Enabled} {theirs.Enabled} {bound.OldUiMain}`, "nil true false nil", "all is as it was")
+	click(pages:find("Back"))
+	is(box.Parent:find("State").Text, "Off", "the settings say so too")
 	click(box)
-	is(`{box.Parent:find("State").Text} {root:find("OldRobloxUI")} {today.Enabled} {theirs.Enabled} {bound.OldUiMain}`, "Off nil true false nil", "all is as it was")
-	click(box)
+	click(pages:find("Classic"):find("Xbox 2019"))
 	M.Destroy()
 	is(`{root:find("OldRobloxUI")} {today.Enabled} {theirs.Enabled} {bound.OldUiMain}`, "nil true false nil", "all is as it was")
 	is(`{app.Position.Y.Offset} {prefix.Text}`, `4 {string.format(PREFIX, "amy")}`, "the chat too")
