@@ -14,6 +14,8 @@ type Saved = {
 	still: boolean, -- no moving world behind it
 	music: number, -- how loud, in percent
 	sounds: number,
+	key: string, -- the shortcut, as drawer-ui writes them: "Ctrl+M", or "None"
+	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	visited: { Visited }, -- the games this ran in, the last one first
 }
 
@@ -46,7 +48,11 @@ function Files.Load(): Saved
 			table.insert(visited, { universe = one.universe, place = one.place, name = one.name })
 		end
 	end
-	return { still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited }
+	return {
+		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
+		key = if type(found.key) == "string" then found.key else "Home",
+		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
+	}
 end
 -- Without file functions it is forgotten when the game closes
 function Files.Save(saved: Saved)
@@ -853,6 +859,7 @@ local Console = (function()
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TextService = game:GetService("TextService")
+local UserInputService = game:GetService("UserInputService")
 
 
 local Console = {}
@@ -882,6 +889,8 @@ type Context = App & {
 	setMusic: (percent: number) -> (),
 	sounds: () -> number,
 	setSounds: (percent: number) -> (),
+	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
+	setShortcut: (key: string, pad: string) -> (),
 }
 type Console = {
 	Content: Frame, -- goes into a window
@@ -892,6 +901,7 @@ type Console = {
 	Focused: (object: GuiObject?) -> (), -- by the gamepad
 	Hint: (key: string) -> { does: string, run: () -> () }?, -- what that gamepad button does on this page
 	Sound: (effect: string) -> boolean, -- one of EFFECTS. false: its file isn't there
+	Recording: () -> boolean, -- what is pressed becomes the shortcut
 	Turn: (by: number) -> boolean, -- the avatar, in radians. false: there is none here
 	Destroy: () -> (),
 }
@@ -932,6 +942,25 @@ local EFFECTS: { [string]: string } = {
 local LEFT, WIDE = 100, 1720 -- what is on every TV
 local TOP = 254 -- where the pages start, below the tabs
 local PER_ROW = 24 -- games in a row of the list. More would be slow to draw
+
+-- As drawer-ui names and orders them
+local MODIFIERS = {
+	{ name = "Ctrl", left = Enum.KeyCode.LeftControl, right = Enum.KeyCode.RightControl },
+	{ name = "Alt", left = Enum.KeyCode.LeftAlt, right = Enum.KeyCode.RightAlt },
+	{ name = "Shift", left = Enum.KeyCode.LeftShift, right = Enum.KeyCode.RightShift },
+}
+-- A key with the modifiers that are held. A modifier alone is just itself
+local function comboOf(key: Enum.KeyCode): string
+	local combo = ""
+	for _, modifier in MODIFIERS do
+		if key == modifier.left or key == modifier.right then
+			return key.Name
+		elseif UserInputService:IsKeyDown(modifier.left) or UserInputService:IsKeyDown(modifier.right) then
+			combo ..= `{modifier.name}+`
+		end
+	end
+	return combo .. key.Name
+end
 
 local function eased(seconds: number, style: Enum.EasingStyle?, direction: Enum.EasingDirection?): TweenInfo
 	return TweenInfo.new(seconds, style or Enum.EasingStyle.Quad, direction or Enum.EasingDirection.Out)
@@ -2666,6 +2695,55 @@ function Console.New(context: Context): Console
 	end
 
 	-- --- the settings ---
+	local recording: { RBXScriptConnection } = {}
+	local function stopRecording()
+		for _, connection in recording do
+			connection:Disconnect()
+		end
+		table.clear(recording)
+	end
+	-- Takes the next key, or gamepad buttons that are pressed together. One button alone would open the menu all the
+	-- time, and in VR the laser's trigger is one.
+	local function record(done: () -> ())
+		local key: Enum.KeyCode? = nil
+		local combo = ""
+		local buttons: { string } = {}
+		table.insert(recording, UserInputService.InputBegan:Connect(function(input)
+			local code = input.KeyCode
+			if input.UserInputType == Enum.UserInputType.Keyboard then
+				if code.Name ~= "Unknown" and code ~= Enum.KeyCode.Escape then
+					key, combo = code, comboOf(code)
+				end
+			elseif (string.find(code.Name, "^Button[ABXYLR]") or string.find(code.Name, "^DPad")) and not table.find(buttons, code.Name) then
+				table.insert(buttons, code.Name)
+			end
+		end))
+		-- When it is let go: on the press, the new shortcut would close the menu already
+		table.insert(recording, UserInputService.InputEnded:Connect(function(input)
+			local code = input.KeyCode
+			local oldKey, oldPad = context.shortcut()
+			if not context.shown() then -- that closed the panel, so it is taken
+				stopRecording()
+			elseif code == key then
+				stopRecording()
+				if code == Enum.KeyCode.Backspace then
+					context.setShortcut("None", "None")
+				else
+					context.setShortcut(combo, oldPad)
+				end
+			elseif table.find(buttons, code.Name) then
+				if #buttons < 2 then
+					table.clear(buttons)
+					return
+				end
+				stopRecording()
+				context.setShortcut(oldKey, table.concat(buttons, "+"))
+			else
+				return
+			end
+			done()
+		end))
+	end
 	local function openSettings()
 		local screen = open("Settings")
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Settings" })
@@ -2705,6 +2783,40 @@ function Console.New(context: Context): Console
 		if effects.Click then
 			volume("Sounds", context.sounds, context.setSounds)
 		end
+		local shortcut, keys = box("Shortcut")
+		keys.Name, keys.TextSize, keys.TextWrapped, keys.TextTruncate = "Keys", 48, true, Enum.TextTruncate.None
+		keys.Position, keys.Size = UDim2.fromOffset(20, 60), UDim2.fromOffset(354, 400)
+		local function sayKeys()
+			if #recording > 0 then
+				keys.Text = "Press a key, or gamepad buttons together. Backspace for none."
+				return
+			end
+			local words: { string } = {}
+			for _, combo in { context.shortcut() } do
+				if combo ~= "None" then
+					table.insert(words, (string.gsub(string.gsub(combo, "Button(%u)", "%1"), "%+", " + ")))
+				end
+			end
+			keys.Text = if #words > 0 then table.concat(words, "\nor\n") else "None"
+		end
+		sayKeys()
+		local change = button(shortcut, "Shortcut", 0, 0, 394, 612)
+		change.BackgroundTransparency = 1
+		pressable(change, 0, function()
+			if #recording == 0 then -- else it is an A for the shortcut
+				record(sayKeys)
+				sayKeys()
+			end
+		end, function(on)
+			shortcut.BackgroundTransparency = if on then 0.5 else 0.75
+		end)
+		screen.back = function()
+			local was = #recording > 0
+			stopRecording()
+			sayKeys()
+			return was
+		end
+		screen.left = stopRecording
 		context.focus(page)
 	end
 
@@ -2730,7 +2842,7 @@ function Console.New(context: Context): Console
 		end
 		table.clear(hub.hints)
 		clear(body)
-		if tab == "Home" and (tune or Scenery.Has("City") or Files.Asset("ButtonPress.mp3")) then -- nothing to set without
+		if tab == "Home" then
 			hint(hub, "ButtonX", "Settings", openSettings)
 		end
 		PAGES[tab](body)
@@ -2823,6 +2935,9 @@ function Console.New(context: Context): Console
 			return screens[#screens].hints[key]
 		end,
 		Sound = play,
+		Recording = function()
+			return #recording > 0 and context.shown()
+		end,
 		Focused = function(object)
 			local name, before = if object then tabOf[object] else nil, if lit then tabOf[lit] else nil
 			if name and not before and name ~= currentTab and slots[currentTab] then
@@ -2856,6 +2971,7 @@ function Console.New(context: Context): Console
 			return turn ~= nil
 		end,
 		Destroy = function()
+			stopRecording()
 			if world then
 				world.Destroy()
 			end
@@ -2874,7 +2990,9 @@ local Menu = (function()
 
 local Menu = {}
 
-Menu.Version = "1.0.0"
+Menu.Version = "1.1.0"
+
+local FLAG = "xboxMenuShortcut"
 
 -- Window: one of drawer-ui, 1.91 or newer. Returns the tab in its panel.
 function Menu.AddTo(Window: any): any
@@ -2892,13 +3010,28 @@ function Menu.AddTo(Window: any): any
 	end
 
 	local ui: Console.Console
+	local shown: () -> boolean
+	local shortcut: any
+	local function useShortcut()
+		shortcut:Set(saved.key)
+		pcall(Window.Set, Window, `{FLAG}.pad`, saved.pad) -- a window with Gamepad = false doesn't have it
+	end
 	local tab, open = (Window :: any):AddApp({
 		Name = "Roblox",
 		Icon = "🎮",
 		Shape = Console.Size,
 		New = function(app: Console.App)
 			local context: any = table.clone(app :: any)
+			shown = app.shown
 			context.visited = saved.visited
+			context.shortcut = function()
+				return saved.key, saved.pad
+			end
+			context.setShortcut = function(key: string, pad: string)
+				saved.key, saved.pad = key, pad
+				useShortcut()
+				save()
+			end
 			context.moving = function()
 				return not saved.still
 			end
@@ -2945,6 +3078,25 @@ function Menu.AddTo(Window: any): any
 			end,
 		})
 	end
+	shortcut = tab:AddKeybind({
+		Name = "Open the main menu with",
+		Flag = FLAG, -- only this way its gamepad buttons can be set
+		Hidden = function()
+			return true -- it is in the menu's own settings
+		end,
+		Callback = useShortcut, -- another profile of the window doesn't change it
+		Pressed = function()
+			if ui.Recording() then
+				return
+			elseif Window:IsOpen() and shown() then
+				Window:Close()
+			else
+				Window:Open()
+				open()
+			end
+		end,
+	})
+	useShortcut()
 	task.spawn(function() -- for "Recently Played"
 		local ok, found = pcall(Games.Details, game.GameId)
 		if ok and not gone then

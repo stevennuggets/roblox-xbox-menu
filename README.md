@@ -7,8 +7,14 @@ It runs in a window of [drawer-ui](https://github.com/stevennuggets/roblox-drawe
 ## Run it
 
 ```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/example.lua"))()
+```
+
+Then press Home on the keyboard, or L1 + R3 on a gamepad. This line always runs the newest version. It loads [example.lua](example.lua), where you can change things:
+
+```lua
 local Drawer = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-drawer-ui/v1.91.0/dist/DrawerUI.lua"))()
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v1.0.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v1.1.0/dist/XboxMenu.lua"))()
 
 local Window = Drawer:CreateWindow({ Title = "Xbox menu" })
 Menu.AddTo(Window)
@@ -16,10 +22,11 @@ Window:AddLayoutTab()
 Window:AddSettingsTab()
 ```
 
-That is [example.lua](example.lua). In a script that has a drawer-ui window already, `Menu.AddTo(Window)` is enough. It returns the tab.
+In a script that has a drawer-ui window already, `Menu.AddTo(Window)` is enough. It returns the tab.
 
 The tab "Roblox" in the panel opens the menu. In VR with "Dark around this menu" it is an app on the bar. Drag its header to move it and its corner to resize it. On a gamepad, the shoulder buttons switch its tabs, B goes back, the right stick turns the avatar, and X and Y do what the bottom of the page says. These two can be clicked as well.
 
+- The shortcut opens the menu together with the panel. The same key closes both; on a gamepad, use B. To choose another one, press "Settings" at the bottom of Home, then "Shortcut", then a key, or at least two gamepad buttons together. Backspace turns it off. In VR with "Dark around this menu" it opens the panel, and the menu only if it was open there before.
 - "Play" and "Join" leave the game for another one. Some games don't allow that. Then the link to the game is copied.
 - Roblox asks before the avatar is saved. Most games show the new one after a respawn or a rejoin.
 - "Recently Played" lists the games in which this ran. As in the old menu, that and "Favorites" show from three games on.
@@ -37,9 +44,9 @@ They belong to Roblox and aren't in here. Without them there are simple pictures
 - `room.rbxm`: the room of the avatar editor
 - `music.ogg`, and the sounds: `ButtonPress.mp3` and the others in `EFFECTS` in `src/Console.luau`
 
-With the worlds there, "Settings" at the bottom of Home switches them off, which helps a slow computer, and sets how loud the music and the sounds are. The worlds stand still with "Reduce motion" of the panel.
+With these files, "Settings" at the bottom of Home also switches the worlds off, which helps a slow computer, and sets how loud the music and the sounds are. The worlds stand still with "Reduce motion" of the panel.
 
-`saved.json` in the same folder is what the menu remembers: these settings and "Recently Played".
+`saved.json` in the same folder is what the menu remembers: these settings, the shortcut and "Recently Played".
 
 ## Source
 

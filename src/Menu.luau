@@ -6,7 +6,9 @@ local Games = require("./Games")
 
 local Menu = {}
 
-Menu.Version = "1.0.0"
+Menu.Version = "1.1.0"
+
+local FLAG = "xboxMenuShortcut"
 
 -- Window: one of drawer-ui, 1.91 or newer. Returns the tab in its panel.
 function Menu.AddTo(Window: any): any
@@ -24,13 +26,28 @@ function Menu.AddTo(Window: any): any
 	end
 
 	local ui: Console.Console
+	local shown: () -> boolean
+	local shortcut: any
+	local function useShortcut()
+		shortcut:Set(saved.key)
+		pcall(Window.Set, Window, `{FLAG}.pad`, saved.pad) -- a window with Gamepad = false doesn't have it
+	end
 	local tab, open = (Window :: any):AddApp({
 		Name = "Roblox",
 		Icon = "🎮",
 		Shape = Console.Size,
 		New = function(app: Console.App)
 			local context: any = table.clone(app :: any)
+			shown = app.shown
 			context.visited = saved.visited
+			context.shortcut = function()
+				return saved.key, saved.pad
+			end
+			context.setShortcut = function(key: string, pad: string)
+				saved.key, saved.pad = key, pad
+				useShortcut()
+				save()
+			end
 			context.moving = function()
 				return not saved.still
 			end
@@ -77,6 +94,25 @@ function Menu.AddTo(Window: any): any
 			end,
 		})
 	end
+	shortcut = tab:AddKeybind({
+		Name = "Open the main menu with",
+		Flag = FLAG, -- only this way its gamepad buttons can be set
+		Hidden = function()
+			return true -- it is in the menu's own settings
+		end,
+		Callback = useShortcut, -- another profile of the window doesn't change it
+		Pressed = function()
+			if ui.Recording() then
+				return
+			elseif Window:IsOpen() and shown() then
+				Window:Close()
+			else
+				Window:Open()
+				open()
+			end
+		end,
+	})
+	useShortcut()
 	task.spawn(function() -- for "Recently Played"
 		local ok, found = pcall(Games.Details, game.GameId)
 		if ok and not gone then

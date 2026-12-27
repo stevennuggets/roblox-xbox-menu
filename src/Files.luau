@@ -13,6 +13,8 @@ export type Saved = {
 	still: boolean, -- no moving world behind it
 	music: number, -- how loud, in percent
 	sounds: number,
+	key: string, -- the shortcut, as drawer-ui writes them: "Ctrl+M", or "None"
+	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	visited: { Visited }, -- the games this ran in, the last one first
 }
 
@@ -45,7 +47,11 @@ function Files.Load(): Saved
 			table.insert(visited, { universe = one.universe, place = one.place, name = one.name })
 		end
 	end
-	return { still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited }
+	return {
+		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
+		key = if type(found.key) == "string" then found.key else "Home",
+		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
+	}
 end
 -- Without file functions it is forgotten when the game closes
 function Files.Save(saved: Saved)

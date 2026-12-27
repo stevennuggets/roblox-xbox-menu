@@ -206,7 +206,64 @@ h.test(function()
 	click(screen():find("Like"))
 	is(toast(), "Couldn't rate it: Roblox doesn't let you rate this game now", "or why not")
 	click(screen():find("Back"))
-	is(screen():find("Settings"), nil, "nothing to set without the files")
+	-- --- the shortcut ---
+	local Code = env.Enum.KeyCode
+	local function press(...) -- together, then lets go of them
+		local events = {}
+		for _, code in { ... } do
+			local pad = string.find(code.Name, "^Button") ~= nil
+			local event = { UserInputType = if pad then env.Enum.UserInputType.Gamepad1 else env.Enum.UserInputType.Keyboard, KeyCode = code, Position = V3.zero }
+			h.input.held[code] = true
+			h.input.InputBegan:Fire(event, false)
+			table.insert(events, event)
+		end
+		for index = #events, 1, -1 do
+			h.input.held[events[index].KeyCode] = nil
+			h.input.InputEnded:Fire(events[index], false)
+		end
+		task.wait(0.05)
+	end
+	local function up() return `{W:IsOpen()} {window.Visible}` end
+	press(Code.Home)
+	is(up(), "false false", "the shortcut closes it")
+	press(Code.Home)
+	is(up(), "true true", "and opens it, with the panel")
+	click(window:find("Close"))
+	press(Code.Home)
+	is(up(), "true true", "also if only the panel is open")
+	W:Close()
+	press(Code.ButtonL1, Code.ButtonR3)
+	is(up(), "true true", "on a gamepad too")
+	click(screen():find("Settings"))
+	is(`{screen():find("Keys").Text} {screen():find("Music")}`, "Home\nor\nL1 + R3 nil", "it is in the settings, also without the files")
+	click(screen():find("Shortcut"))
+	press(Code.LeftControl, Code.Home)
+	is(`{up()} {screen():find("Keys").Text}`, "true true Ctrl + Home\nor\nL1 + R3", "another one, which doesn't close it yet")
+	press(Code.Home)
+	is(up(), "true true", "not the old one any more")
+	press(Code.LeftControl, Code.Home)
+	is(up(), "false false", "but the new one")
+	press(Code.LeftControl, Code.Home)
+	click(screen():find("Shortcut"))
+	press(Code.ButtonR2)
+	is(string.find(screen():find("Keys").Text, "Press a key", 1, true), 1, "not the trigger alone")
+	press(Code.ButtonL1, Code.ButtonX)
+	is(screen():find("Keys").Text, "Ctrl + Home\nor\nL1 + X", "two buttons")
+	click(screen():find("Shortcut"))
+	click(screen():find("Back"))
+	is(screen():find("Keys").Text, "Ctrl + Home\nor\nL1 + X", "Back keeps what it was")
+	click(screen():find("Shortcut"))
+	press(Code.Backspace)
+	press(Code.LeftControl, Code.Home)
+	is(`{up()} {screen():find("Keys").Text}`, "true true None", "none")
+	click(screen():find("Shortcut"))
+	press(Code.M)
+	click(screen():find("Shortcut"))
+	W:Close()
+	press(Code.M)
+	is(up(), "true true", "closed while it waits for a key: the shortcut still works")
+	click(screen():find("Back"))
+	is(screen():find("Rows") ~= nil, true, "back on the first page")
 
 	click(screen():find("Games"))
 	click(screen():find("Search"))
@@ -485,7 +542,7 @@ h.test(function()
 	is(h.frame:Count(), 0, "it stops with the window")
 	task.wait(0.6)
 	local saved = serde.decode("json", files["DrawerUI/xbox/saved.json"])
-	is(`{saved.still} {saved.music} {#saved.visited} {saved.visited[1].universe}`, "false 75 1 7", "it remembers the settings and the games")
+	is(`{saved.still} {saved.music} {#saved.visited} {saved.visited[1].universe} {saved.key} {saved.pad}`, "false 75 1 7 M None", "it remembers the settings and the games")
 	for _, broken in { "{", "[]", '{"music":"loud","visited":[{"universe":"x"},5]}' } do
 		files["DrawerUI/xbox/saved.json"] = broken
 		local B = env.loadstring([[local W = loadstring(game:HttpGet(""))():CreateWindow({ Title = "b", Store = false })
