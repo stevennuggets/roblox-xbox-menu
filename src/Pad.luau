@@ -11,10 +11,11 @@ Pad.Deadzone = 0.5
 type Item = {
 	object: GuiObject,
 	press: () -> (),
-	adjust: ((by: number) -> ())?, -- left and right change the value instead of moving
+	adjust: ((by: number) -> ())?, -- changes its value by that many steps
 }
 export type Context = {
 	root: GuiObject, -- it goes no further than that
+	covers: (object: GuiObject, point: Vector3) -> boolean,
 	covered: { [Instance]: GuiObject }, -- what is in there isn't found while that is visible
 	moved: () -> (), -- the focus did
 	changed: () -> (), -- the gamepad is used, or not any more
@@ -27,6 +28,7 @@ export type Pad = {
 	Focus: (within: Instance) -> (),
 	Focused: () -> GuiObject?,
 	Press: () -> (),
+	Slider: (point: Vector3?) -> ((by: number) -> ())?, -- what changes the one with the focus. Without a focus, the one there
 	Input: (key: Enum.KeyCode, held: boolean, position: Vector3) -> (), -- the D-pad and the left stick
 }
 
@@ -127,10 +129,6 @@ function Pad.New(context: Context): Pad
 			return
 		end
 		local vertical, forward = way == "Up" or way == "Down", way == "Down" or way == "Right"
-		if not vertical and from.adjust then
-			from.adjust(if forward then 1 else -1)
-			return
-		end
 		-- How far it goes along the direction, then across it
 		local function extent(item: Item): (number, number, number, number)
 			local low = item.object.AbsolutePosition
@@ -233,6 +231,18 @@ function Pad.New(context: Context): Pad
 					setFocus(start)
 				end
 			end
+		end,
+		Slider = function(point)
+			local item = if quiet then nil else focus and current()
+			if item then
+				return item.adjust
+			end
+			for _, other in items do
+				if point and other.adjust and usable(other) and context.covers(other.object, point) then
+					return other.adjust
+				end
+			end
+			return nil
 		end,
 		Input = function(key, held, position)
 			local way = string.match(key.Name, "^DPad(%a+)$")

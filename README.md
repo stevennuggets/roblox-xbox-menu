@@ -13,13 +13,15 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.0.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.1.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
 `Start` returns a table with the functions `Open`, `Close`, `Toggle`, `IsOpen` and `Destroy`. Up to v1.1.0 this was a part of a [drawer-ui](https://github.com/stevennuggets/roblox-drawer-ui) window, with `Menu.AddTo(Window)`. That is gone.
 
-Drag its header to move it and its corner to resize it. On a gamepad, the shoulder buttons switch its tabs, B goes back, the right stick turns the avatar, and X and Y do what the bottom of the page says. These two can be clicked as well.
+If another script runs drawer-ui, its panel gets a tab "Xbox menu" by itself, a second or two later. Its buttons open the menu, and close the panel. In VR only one of the two is open at a time, as both are in front of you.
+
+Drag its header to move it and its corner to resize it. On a gamepad, the shoulder buttons switch its tabs, B goes back, the right stick moves the slider with the focus, scrolls, or turns the avatar, and X and Y do what the bottom of the page says. These two can be clicked as well.
 
 - To choose another shortcut, press "Settings" at the bottom of Home, then "Shortcut", then a key, or at least two gamepad buttons together. Backspace turns it off. Then run the line again to open the menu.
 - In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it or on its header, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
@@ -56,6 +58,7 @@ With these files, "Settings" at the bottom of Home also switches the worlds off,
 | `Board.luau` | the boards in VR |
 | `Pad.luau` | what the gamepad is on |
 | `Keyboard.luau` | the keyboard on the screen |
+| `Drawer.luau` | the tab in the panel of drawer-ui, if there is one |
 | `Cursor.luau` | shows the mouse in games that hide it |
 | `Console.luau` | the pages |
 | `Avatar.luau` | what the avatar wears, for the editor |

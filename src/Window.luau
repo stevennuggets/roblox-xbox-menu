@@ -12,6 +12,7 @@ local VRService = game:GetService("VRService")
 local Board = require("./Board")
 local Console = require("./Console")
 local Cursor = require("./Cursor")
+local Drawer = require("./Drawer")
 local Files = require("./Files")
 local Keyboard = require("./Keyboard")
 local Pad = require("./Pad")
@@ -129,6 +130,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local board: Board.Board
 	local pad: Pad.Pad
 	local keyboard: Keyboard.Keyboard
+	local drawer: Drawer.Drawer
 	local connections: { RBXScriptConnection } = {}
 
 	-- --- the mouse, a finger and the laser ---
@@ -331,6 +333,9 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		if destroyed or on == open then
 			return
 		end
+		if on and board.Floats() then
+			drawer.Close() -- its board is at the same place
+		end
 		open = on
 		holdCursor(on)
 		if on then
@@ -462,6 +467,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	-- --- all of it together ---
 	pad = Pad.New({
 		root = frame,
+		covers = covers,
 		covered = covered,
 		moved = function()
 			ui.Sound("Hover")
@@ -557,6 +563,20 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	end
 	float()
 
+	local function startPad()
+		pad.Start(board.Floats()) -- in VR, most use the laser
+		pad.Focus(ui.Content)
+	end
+	drawer = Drawer.New(shared_, function(page)
+		drawer.Close()
+		started = true
+		ui.Go(page)
+		setOpen(true)
+		if string.find(UserInputService:GetLastInputType().Name, "^Gamepad") then
+			startPad()
+		end
+	end)
+
 	local down: { [Enum.KeyCode]: boolean } = {} -- Roblox may say that a VR controller's buttons are never down
 	local function isShortcut(input: InputObject): boolean
 		if not isGamepad(input) then
@@ -589,8 +609,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		if (gamepad or (key and not processed)) and isShortcut(input) and not ui.Recording() then
 			setOpen(not open)
 			if open and gamepad then
-				pad.Start(board.Floats()) -- in VR, most use the laser
-				pad.Focus(ui.Content)
+				startPad()
 			end
 		elseif isPress(input) and open and board.Floats() and not drag and not keyboard.Over(input) and covers(frame, board.At(input)) then
 			startPull(input) -- a slider that is pressed too takes over
@@ -619,21 +638,27 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	end)
 	on(VRService:GetPropertyChangedSignal("VREnabled"), float)
 	on(gui:GetPropertyChangedSignal("AbsoluteSize"), place)
+	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
 		if not open then
+			return
+		elseif board.Floats() and drawer.IsOpen() then -- opened after the menu, at the same place
+			setOpen(false)
 			return
 		end
 		-- Roblox's own navigation would move a second focus, in the game. Every frame, as some games turn it back on
 		if GuiService.GuiNavigationEnabled then
+			navigation = true
 			GuiService.GuiNavigationEnabled = false
 		end
 		if GuiService.SelectedObject then
 			GuiService.SelectedObject = nil
 		end
 		if scroll.Magnitude < DRIFT or drag then
+			slideAt = nil
 			return
 		end
-		-- The right stick scrolls what the laser, the gamepad or the mouse is on. Over nothing that scrolls, it turns the avatar
+		-- The right stick moves the slider, or scrolls what the laser, the gamepad or the mouse is on. Over nothing that scrolls, it turns the avatar
 		local axis = if math.abs(scroll.X) > math.abs(scroll.Y) then Vector2.xAxis else Vector2.yAxis
 		local by = Vector2.new(scroll.X, -scroll.Y) * axis
 		local focused = pad.Focused()
@@ -644,6 +669,17 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			local middle = focused.AbsolutePosition + focused.AbsoluteSize / 2
 			point = Vector3.new(middle.X, middle.Y, 0)
 		end
+		local slide = if axis.X ~= 0 then pad.Slider(point) else nil
+		if slide then
+			if math.abs(by.X) < Pad.Deadzone then
+				slideAt = nil
+			elseif not slideAt or os.clock() >= slideAt then
+				slideAt = os.clock() + (if slideAt then Pad.Repeat else Pad.Delay)
+				slide(math.sign(by.X))
+			end
+			return
+		end
+		slideAt = nil
 		local list = if point then listAt(frame, point, axis) else nil
 		if list then
 			scrollTo(list, list.CanvasPosition + by * by.Magnitude * SCROLL * seconds)
@@ -661,6 +697,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		for _, connection in connections do
 			connection:Disconnect()
 		end
+		drawer.Destroy()
 		keyboard.Destroy()
 		board.Destroy()
 		ui.Destroy()

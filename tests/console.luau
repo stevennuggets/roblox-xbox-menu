@@ -274,7 +274,7 @@ h.test(function()
 	is(`{list:find("Away 70") ~= nil} {list:find("zoe") ~= nil}`, "true true", "the rest further down")
 	click(list:find("Idle"))
 	is(screen():find("Join Game"), nil, "nothing to join")
-	screen().InputBegan:Fire({ UserInputType = env.Enum.UserInputType.MouseButton1, Position = V3.new(5, 5, 0) })
+	screen().InputBegan:Fire({ UserInputType = env.Enum.UserInputType.MouseButton1, KeyCode = env.Enum.KeyCode.None, Position = V3.new(5, 5, 0) })
 	is(screen():find("List") ~= nil, true, "pressed beside it, the menu closes")
 	click(list:find("Ann"))
 	click(screen():find("View Game Details"))
@@ -321,7 +321,7 @@ h.test(function()
 	click(parts:find("Scale"))
 	local bar = nil
 	for _, object in cards:GetDescendants() do if object.Name == "Width" then bar = object end end
-	local press = { UserInputType = env.Enum.UserInputType.MouseButton1, Position = V3.new(100, 0, 0) } -- its left end
+	local press = { UserInputType = env.Enum.UserInputType.MouseButton1, KeyCode = env.Enum.KeyCode.None, Position = V3.new(100, 0, 0) } -- its left end
 	bar.InputBegan:Fire(press)
 	services.UserInputService.InputEnded:Fire(press)
 	is(`{own.WidthScale} {own.DepthScale}`, "0.7 0.85", "a slider, within Roblox's limits")
@@ -493,16 +493,57 @@ h.test(function()
 	is(world.Visible, true, "and on")
 	local volume
 	for _, object in screen():GetDescendants() do if object.Name == "Music" then volume = object end end
-	local left = { UserInputType = env.Enum.UserInputType.MouseButton1, Position = V3.new(100, 0, 0) }
+	local left = { UserInputType = env.Enum.UserInputType.MouseButton1, KeyCode = env.Enum.KeyCode.None, Position = V3.new(100, 0, 0) }
 	volume.InputBegan:Fire(left)
 	services.UserInputService.InputEnded:Fire(left)
 	h.beat:Fire(0.016)
 	is(`{music.IsPlaying} {screen():find("Amount").Text}`, "false Off", "no music at 0")
-	local middle = { UserInputType = env.Enum.UserInputType.MouseButton1, Position = V3.new(251, 0, 0) }
+	local middle = { UserInputType = env.Enum.UserInputType.MouseButton1, KeyCode = env.Enum.KeyCode.None, Position = V3.new(251, 0, 0) }
 	volume.InputBegan:Fire(middle)
 	services.UserInputService.InputEnded:Fire(middle)
 	h.beat:Fire(0.016)
 	is(`{music.IsPlaying} {math.round(music.Volume * 100)}`, "true 75", "louder")
+	-- with a gamepad: left and right go on past a slider, the right stick moves it
+	local x = 0
+	for _, object in screen():find("Settings"):GetDescendants() do
+		if object.ClassName == "TextButton" then
+			object.fake.AbsolutePosition, object.fake.AbsoluteSize = env.Vector2.new(x, 100), env.Vector2.new(90, 90)
+			x += 100
+		end
+	end
+	local function push(x_, y_) -- the right stick, for a frame
+		h.bound.XboxMenu.fn("", env.Enum.UserInputState.Change, { KeyCode = Key.Thumbstick2, Position = V3.new(x_, y_, 0), UserInputType = env.Enum.UserInputType.Gamepad1 })
+		h.frame:Fire(0.016)
+	end
+	local function lit(name)
+		for _, object in screen():GetDescendants() do if object.Name == "Light" and object.Visible and object.Parent.Name == name then return true end end
+		return false
+	end
+	local function sayVolume() h.beat:Fire(0.016) return math.round(music.Volume * 100) end
+	pad(Key.DPadDown) pad(Key.DPadDown) -- "Back", then what is below it
+	pad(Key.DPadRight) pad(Key.DPadLeft)
+	is(sayVolume(), 75, "the D-pad leaves the slider as it is")
+	push(1, 0)
+	is(sayVolume(), 80, "the right stick moves the one with the focus, by a step")
+	push(1, 0)
+	is(sayVolume(), 80, "held, it waits first")
+	task.wait(0.45)
+	push(1, 0)
+	is(sayVolume(), 85, "then it goes on")
+	push(0, 0) push(-1, 0) push(0, 0) push(-1, 0) push(0, 0)
+	is(sayVolume(), 75, "and back, a step for each push")
+	push(0.3, 0) push(0, 1) push(0, 0)
+	is(sayVolume(), 75, "not when it is hardly pushed, or up")
+	pad(Key.DPadRight)
+	push(1, 0) push(0, 0)
+	is(`{sayVolume()} {lit("Sounds")}`, "75 true", "one goes on past it, to the next one")
+	pad(Key.DPadRight)
+	is(lit("Shortcut"), true, "and past that")
+	services.UserInputService.InputBegan:Fire(middle, true) -- the mouse took over
+	services.UserInputService.InputChanged:Fire({ UserInputType = env.Enum.UserInputType.MouseMovement, KeyCode = Key.None, Position = V3.new(150, 150, 0) })
+	push(1, 0) push(0, 0)
+	is(sayVolume(), 80, "without a focus, the one under the mouse or the laser")
+	push(-1, 0) push(0, 0)
 	is(heard(function() click(screen():find("Back")) end), "ScreenChange", "another page")
 	click(screen():find("Home"))
 

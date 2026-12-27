@@ -79,6 +79,11 @@ h.test(function()
 	is(tap(Key.ButtonA), "Sink", "the game doesn't get its buttons")
 	is(gui.GuiNavigationEnabled, false, "nor moves a focus of its own")
 	W.Close()
+	gui.GuiNavigationEnabled = false -- a panel of drawer-ui is open, and closes before the menu
+	W.Open()
+	gui.GuiNavigationEnabled = true
+	h.frame:Fire(0.016)
+	W.Close()
 	is(`{bound.XboxMenu} {gui.GuiNavigationEnabled} {tap(Key.ButtonA)}`, "nil true Pass", "closed, all of it is the game's again")
 	input.stick = { { KeyCode = Key.Thumbstick1, Position = V3.new(0, 1, 0) } }
 	send(State.Begin, Key.ButtonL1) send(State.Begin, Key.ButtonR3) send(State.End, Key.ButtonL1) send(State.End, Key.ButtonR3)
@@ -255,6 +260,45 @@ h.test(function()
 	is(`{shows()} {words[#words]}`, "false tyu", "Enter searches, though the box had lost the cursor")
 	frames(1)
 	is(keySurface.Enabled, false, "and it is gone")
+
+	-- --- with a panel of drawer-ui ---
+	local function panel()
+		local made = { tabs = {}, buttons = {}, toasts = 0, open = false, Gui = env.Instance.new("ScreenGui") }
+		function made:IsOpen() return self.open end
+		function made:Close() self.open = false end
+		function made:Toast() self.toasts += 1 end
+		function made:AddTab(options)
+			table.insert(self.tabs, options.Name)
+			return { AddLabel = function() end, AddButton = function(_, o) self.buttons[o.Name] = o.Callback end }
+		end
+		return made
+	end
+	local one = panel()
+	h.genv.DrawerUIWindows = { one = one }
+	task.wait(2.2)
+	is(table.concat(one.tabs, " "), "Xbox menu", "a panel that comes later gets a tab, once")
+	one.open = true
+	frames(1)
+	is(W.IsOpen(), false, "in VR the panel takes its place")
+	one.buttons.Games()
+	is(`{W.IsOpen()} {one.open}`, "true false", "a button in the tab opens it, in the place of the panel")
+	frames(1)
+	is(W.IsOpen(), true, "and it stays")
+	W.Close()
+	one.open = true
+	W.Open()
+	is(`{W.IsOpen()} {one.open}`, "true false", "so does the shortcut")
+	start()
+	task.wait(1.2)
+	is(#one.tabs, 1, "run again, there is still one tab")
+	W.Close()
+	one.buttons["Avatar editor"]()
+	is(W.IsOpen(), true, "which opens the new menu")
+	W.Destroy()
+	one.buttons.Friends()
+	is(`{one.toasts} {h.genv.XboxMenuGo}`, "1 nil", "without a menu it says so")
+	start()
+	h.genv.DrawerUIWindows = nil
 
 	-- --- the headset is taken off ---
 	vr.VREnabled = false

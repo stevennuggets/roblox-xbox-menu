@@ -3547,10 +3547,11 @@ Pad.Deadzone = 0.5
 type Item = {
 	object: GuiObject,
 	press: () -> (),
-	adjust: ((by: number) -> ())?, -- left and right change the value instead of moving
+	adjust: ((by: number) -> ())?, -- changes its value by that many steps
 }
 type Context = {
 	root: GuiObject, -- it goes no further than that
+	covers: (object: GuiObject, point: Vector3) -> boolean,
 	covered: { [Instance]: GuiObject }, -- what is in there isn't found while that is visible
 	moved: () -> (), -- the focus did
 	changed: () -> (), -- the gamepad is used, or not any more
@@ -3563,6 +3564,7 @@ type Pad = {
 	Focus: (within: Instance) -> (),
 	Focused: () -> GuiObject?,
 	Press: () -> (),
+	Slider: (point: Vector3?) -> ((by: number) -> ())?, -- what changes the one with the focus. Without a focus, the one there
 	Input: (key: Enum.KeyCode, held: boolean, position: Vector3) -> (), -- the D-pad and the left stick
 }
 
@@ -3663,10 +3665,6 @@ function Pad.New(context: Context): Pad
 			return
 		end
 		local vertical, forward = way == "Up" or way == "Down", way == "Down" or way == "Right"
-		if not vertical and from.adjust then
-			from.adjust(if forward then 1 else -1)
-			return
-		end
 		-- How far it goes along the direction, then across it
 		local function extent(item: Item): (number, number, number, number)
 			local low = item.object.AbsolutePosition
@@ -3769,6 +3767,18 @@ function Pad.New(context: Context): Pad
 					setFocus(start)
 				end
 			end
+		end,
+		Slider = function(point)
+			local item = if quiet then nil else focus and current()
+			if item then
+				return item.adjust
+			end
+			for _, other in items do
+				if point and other.adjust and usable(other) and context.covers(other.object, point) then
+					return other.adjust
+				end
+			end
+			return nil
 		end,
 		Input = function(key, held, position)
 			local way = string.match(key.Name, "^DPad(%a+)$")
@@ -4302,6 +4312,89 @@ end
 return Keyboard
 end)()
 
+local Drawer = (function()
+-- If another script runs roblox-drawer-ui, its panel gets a tab that opens the menu. That library isn't needed here.
+
+local Drawer = {}
+
+type Drawer = {
+	IsOpen: () -> boolean, -- whether one of its panels is
+	Close: () -> (),
+	Destroy: () -> (),
+}
+
+local LOOK = 1 -- seconds between two looks for new panels
+
+local function addTab(shared: any, window: any)
+	local tab = window:AddTab({ Name = "Xbox menu", Icon = "🎮" })
+	tab:AddLabel("Roblox's main menu as it was on the Xbox One, in a window of its own.")
+	for _, name in Console.Tabs do
+		tab:AddButton({
+			Name = if name == "Home" then "Open the main menu" elseif name == "Avatar" then "Avatar editor" else name,
+			Callback = function()
+				local go: ((page: string) -> ())? = shared.XboxMenuGo -- of the menu that runs now: a tab can't be taken away again
+				if go then
+					go(if name == "Avatar" then "Editor" else name)
+				else
+					window:Toast("The Xbox menu is gone. Run its script again.", "Warn")
+				end
+			end,
+		})
+	end
+end
+
+-- shared: what all scripts see. go: opens the menu on that page
+function Drawer.New(shared: any, go: (page: string) -> ()): Drawer
+	local gone = false
+	shared.XboxMenuGo = go
+	local function windows(): { [string]: any }
+		return shared.DrawerUIWindows or {}
+	end
+	task.spawn(function()
+		local seen: { [any]: boolean } = {}
+		while not gone do
+			for _, window in windows() do
+				-- Not at first sight: its script may still add its own tabs, which go before this one
+				if seen[window] and not window.Gui:GetAttribute("XboxMenu") then
+					window.Gui:SetAttribute("XboxMenu", true)
+					local ok, problem = pcall(addTab, shared, window)
+					if not ok then
+						warn(`XboxMenu: no tab in the panel of drawer-ui: {problem}`)
+					end
+				end
+				seen[window] = true
+			end
+			task.wait(LOOK)
+		end
+	end)
+	return {
+		IsOpen = function()
+			for _, window in windows() do
+				if window:IsOpen() then
+					return true
+				end
+			end
+			return false
+		end,
+		Close = function()
+			for _, window in windows() do
+				if window:IsOpen() then
+					window:Close()
+				end
+			end
+		end,
+		Destroy = function()
+			gone = true
+			if shared.XboxMenuGo == go then
+				shared.XboxMenuGo = nil
+			end
+		end,
+	}
+end
+
+return Drawer
+end)()
+
 local Window = (function()
 -- The window that the menu is in: on the screen, or on a board in VR. It opens and closes it with the shortcut, and gives
 -- the menu the mouse, a finger, the laser and the gamepad alike.
@@ -4427,6 +4520,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local board: Board.Board
 	local pad: Pad.Pad
 	local keyboard: Keyboard.Keyboard
+	local drawer: Drawer.Drawer
 	local connections: { RBXScriptConnection } = {}
 
 	-- --- the mouse, a finger and the laser ---
@@ -4629,6 +4723,9 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		if destroyed or on == open then
 			return
 		end
+		if on and board.Floats() then
+			drawer.Close() -- its board is at the same place
+		end
 		open = on
 		holdCursor(on)
 		if on then
@@ -4760,6 +4857,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	-- --- all of it together ---
 	pad = Pad.New({
 		root = frame,
+		covers = covers,
 		covered = covered,
 		moved = function()
 			ui.Sound("Hover")
@@ -4855,6 +4953,20 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	end
 	float()
 
+	local function startPad()
+		pad.Start(board.Floats()) -- in VR, most use the laser
+		pad.Focus(ui.Content)
+	end
+	drawer = Drawer.New(shared_, function(page)
+		drawer.Close()
+		started = true
+		ui.Go(page)
+		setOpen(true)
+		if string.find(UserInputService:GetLastInputType().Name, "^Gamepad") then
+			startPad()
+		end
+	end)
+
 	local down: { [Enum.KeyCode]: boolean } = {} -- Roblox may say that a VR controller's buttons are never down
 	local function isShortcut(input: InputObject): boolean
 		if not isGamepad(input) then
@@ -4887,8 +4999,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		if (gamepad or (key and not processed)) and isShortcut(input) and not ui.Recording() then
 			setOpen(not open)
 			if open and gamepad then
-				pad.Start(board.Floats()) -- in VR, most use the laser
-				pad.Focus(ui.Content)
+				startPad()
 			end
 		elseif isPress(input) and open and board.Floats() and not drag and not keyboard.Over(input) and covers(frame, board.At(input)) then
 			startPull(input) -- a slider that is pressed too takes over
@@ -4917,21 +5028,27 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	end)
 	on(VRService:GetPropertyChangedSignal("VREnabled"), float)
 	on(gui:GetPropertyChangedSignal("AbsoluteSize"), place)
+	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
 		if not open then
+			return
+		elseif board.Floats() and drawer.IsOpen() then -- opened after the menu, at the same place
+			setOpen(false)
 			return
 		end
 		-- Roblox's own navigation would move a second focus, in the game. Every frame, as some games turn it back on
 		if GuiService.GuiNavigationEnabled then
+			navigation = true
 			GuiService.GuiNavigationEnabled = false
 		end
 		if GuiService.SelectedObject then
 			GuiService.SelectedObject = nil
 		end
 		if scroll.Magnitude < DRIFT or drag then
+			slideAt = nil
 			return
 		end
-		-- The right stick scrolls what the laser, the gamepad or the mouse is on. Over nothing that scrolls, it turns the avatar
+		-- The right stick moves the slider, or scrolls what the laser, the gamepad or the mouse is on. Over nothing that scrolls, it turns the avatar
 		local axis = if math.abs(scroll.X) > math.abs(scroll.Y) then Vector2.xAxis else Vector2.yAxis
 		local by = Vector2.new(scroll.X, -scroll.Y) * axis
 		local focused = pad.Focused()
@@ -4942,6 +5059,17 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			local middle = focused.AbsolutePosition + focused.AbsoluteSize / 2
 			point = Vector3.new(middle.X, middle.Y, 0)
 		end
+		local slide = if axis.X ~= 0 then pad.Slider(point) else nil
+		if slide then
+			if math.abs(by.X) < Pad.Deadzone then
+				slideAt = nil
+			elseif not slideAt or os.clock() >= slideAt then
+				slideAt = os.clock() + (if slideAt then Pad.Repeat else Pad.Delay)
+				slide(math.sign(by.X))
+			end
+			return
+		end
+		slideAt = nil
 		local list = if point then listAt(frame, point, axis) else nil
 		if list then
 			scrollTo(list, list.CanvasPosition + by * by.Magnitude * SCROLL * seconds)
@@ -4959,6 +5087,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		for _, connection in connections do
 			connection:Disconnect()
 		end
+		drawer.Destroy()
 		keyboard.Destroy()
 		board.Destroy()
 		ui.Destroy()
@@ -4993,7 +5122,7 @@ local Menu = (function()
 
 local Menu = {}
 
-Menu.Version = "2.0.0"
+Menu.Version = "2.1.0"
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
 function Menu.Start(): Window.Window

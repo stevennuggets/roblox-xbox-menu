@@ -7,7 +7,7 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.0.0"
+Menu.Version = "2.1.0"
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
 function Menu.Start(): Window.Window
