@@ -5,7 +5,7 @@ local HttpService = game:GetService("HttpService")
 
 local Files = {}
 
-Files.Folder = "DrawerUI/xbox" -- where it was as a part of drawer-ui, so nobody has to move it
+Files.Folder = "DrawerUI/xbox" -- from when it was a part of drawer-ui, so nobody has to move the files
 local SAVED = `{Files.Folder}/saved.json`
 
 export type Visited = { universe: number, place: number, name: string }
@@ -13,8 +13,11 @@ export type Saved = {
 	still: boolean, -- no moving world behind it
 	music: number, -- how loud, in percent
 	sounds: number,
-	key: string, -- the shortcut, as drawer-ui writes them: "Ctrl+M", or "None"
+	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
+	spot: { x: number, y: number, width: number }?, -- where the window is on the screen
+	board: { number }?, -- in VR, see Board.luau
+	keys: { number }?, -- its keyboard
 	visited: { Visited }, -- the games this ran in, the last one first
 }
 
@@ -36,6 +39,18 @@ end
 local function percent(raw: any): number
 	return if type(raw) == "number" and raw >= 0 and raw <= 100 then raw else 50
 end
+-- A list with that many numbers, or nil
+local function numbers(raw: any, count: number): { number }?
+	if type(raw) ~= "table" or #raw ~= count then
+		return nil
+	end
+	for _, one in raw do
+		if type(one) ~= "number" then
+			return nil
+		end
+	end
+	return raw
+end
 function Files.Load(): Saved
 	local ok, raw = pcall(function(): any
 		return HttpService:JSONDecode(readfile(SAVED))
@@ -47,7 +62,10 @@ function Files.Load(): Saved
 			table.insert(visited, { universe = one.universe, place = one.place, name = one.name })
 		end
 	end
+	local spot: any = if type(found.spot) == "table" then found.spot else {}
 	return {
+		spot = if numbers({ spot.x, spot.y, spot.width }, 3) then { x = spot.x, y = spot.y, width = spot.width } else nil,
+		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",

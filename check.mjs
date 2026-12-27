@@ -4,24 +4,18 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import './build.mjs';
 
-const drawer = 'v1.91.0'; // the oldest drawer-ui this works with, which the tests run in
-
 const types = '.cache/globalTypes.d.luau'; // Roblox's API, for luau-lsp
-const library = `.cache/DrawerUI-${drawer}.lua`;
 mkdirSync('.cache', { recursive: true });
-for (const [file, url] of [
-  [types, 'https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/1.71.0/scripts/globalTypes.d.luau'],
-  [library, `https://raw.githubusercontent.com/stevennuggets/roblox-drawer-ui/${drawer}/dist/DrawerUI.lua`],
-]) {
-  if (existsSync(file)) continue;
+if (!existsSync(types)) {
+  const url = 'https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/1.71.0/scripts/globalTypes.d.luau';
   const answer = await fetch(url);
   if (!answer.ok) throw new Error(`couldn't download ${url}: ${answer.status}`);
-  writeFileSync(file, await answer.text());
+  writeFileSync(types, await answer.text());
 }
 
 const run = (name, command, args) => new Promise((resolve) => {
   let output = '';
-  const child = spawn(command, args, { timeout: 60_000, env: { ...process.env, DRAWER_UI: library } });
+  const child = spawn(command, args, { timeout: 60_000 });
   child.stdout.on('data', (data) => { output += data; });
   child.stderr.on('data', (data) => { output += data; });
   child.on('error', (error) => resolve({ name, ok: false, output: error.code === 'ENOENT' ? `${command} is not on the PATH` : String(error) }));

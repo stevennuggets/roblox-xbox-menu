@@ -6,7 +6,7 @@ local HttpService = game:GetService("HttpService")
 
 local Files = {}
 
-Files.Folder = "DrawerUI/xbox" -- where it was as a part of drawer-ui, so nobody has to move it
+Files.Folder = "DrawerUI/xbox" -- from when it was a part of drawer-ui, so nobody has to move the files
 local SAVED = `{Files.Folder}/saved.json`
 
 type Visited = { universe: number, place: number, name: string }
@@ -14,8 +14,11 @@ type Saved = {
 	still: boolean, -- no moving world behind it
 	music: number, -- how loud, in percent
 	sounds: number,
-	key: string, -- the shortcut, as drawer-ui writes them: "Ctrl+M", or "None"
+	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
+	spot: { x: number, y: number, width: number }?, -- where the window is on the screen
+	board: { number }?, -- in VR, see Board.luau
+	keys: { number }?, -- its keyboard
 	visited: { Visited }, -- the games this ran in, the last one first
 }
 
@@ -37,6 +40,18 @@ end
 local function percent(raw: any): number
 	return if type(raw) == "number" and raw >= 0 and raw <= 100 then raw else 50
 end
+-- A list with that many numbers, or nil
+local function numbers(raw: any, count: number): { number }?
+	if type(raw) ~= "table" or #raw ~= count then
+		return nil
+	end
+	for _, one in raw do
+		if type(one) ~= "number" then
+			return nil
+		end
+	end
+	return raw
+end
 function Files.Load(): Saved
 	local ok, raw = pcall(function(): any
 		return HttpService:JSONDecode(readfile(SAVED))
@@ -48,7 +63,10 @@ function Files.Load(): Saved
 			table.insert(visited, { universe = one.universe, place = one.place, name = one.name })
 		end
 	end
+	local spot: any = if type(found.spot) == "table" then found.spot else {}
 	return {
+		spot = if numbers({ spot.x, spot.y, spot.width }, 3) then { x = spot.x, y = spot.y, width = spot.width } else nil,
+		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
@@ -867,7 +885,7 @@ local Console = {}
 Console.Size = Vector2.new(1920, 1080)
 Console.Tabs = { "Home", "Avatar", "Games", "Friends" }
 
--- What drawer-ui gives an app, see AppContext there
+-- What the window gives the menu to work with, see Window.luau
 type App = {
 	press: (button: TextButton, run: () -> (), adjust: ((by: number) -> ())?) -> (), -- with the mouse, the laser or a gamepad
 	onHover: (object: GuiObject, paint: (hot: boolean) -> ()) -> (),
@@ -943,14 +961,13 @@ local LEFT, WIDE = 100, 1720 -- what is on every TV
 local TOP = 254 -- where the pages start, below the tabs
 local PER_ROW = 24 -- games in a row of the list. More would be slow to draw
 
--- As drawer-ui names and orders them
 local MODIFIERS = {
 	{ name = "Ctrl", left = Enum.KeyCode.LeftControl, right = Enum.KeyCode.RightControl },
 	{ name = "Alt", left = Enum.KeyCode.LeftAlt, right = Enum.KeyCode.RightAlt },
 	{ name = "Shift", left = Enum.KeyCode.LeftShift, right = Enum.KeyCode.RightShift },
 }
 -- A key with the modifiers that are held. A modifier alone is just itself
-local function comboOf(key: Enum.KeyCode): string
+function Console.ComboOf(key: Enum.KeyCode): string
 	local combo = ""
 	for _, modifier in MODIFIERS do
 		if key == modifier.left or key == modifier.right then
@@ -1090,7 +1107,7 @@ function Console.New(context: Context): Console
 	local effects: { [string]: Sound } = {}
 	local waiting: Sound? = nil
 	local playedAt = -math.huge
-	-- One press can mean several things: only the last one is heard, as in Sounds.luau
+	-- One press can mean several things: only the last one is heard
 	local function play(name: string): boolean
 		local effect = effects[name]
 		if not effect then
@@ -2712,7 +2729,7 @@ function Console.New(context: Context): Console
 			local code = input.KeyCode
 			if input.UserInputType == Enum.UserInputType.Keyboard then
 				if code.Name ~= "Unknown" and code ~= Enum.KeyCode.Escape then
-					key, combo = code, comboOf(code)
+					key, combo = code, Console.ComboOf(code)
 				end
 			elseif (string.find(code.Name, "^Button[ABXYLR]") or string.find(code.Name, "^DPad")) and not table.find(buttons, code.Name) then
 				table.insert(buttons, code.Name)
@@ -2722,7 +2739,7 @@ function Console.New(context: Context): Console
 		table.insert(recording, UserInputService.InputEnded:Connect(function(input)
 			local code = input.KeyCode
 			local oldKey, oldPad = context.shortcut()
-			if not context.shown() then -- that closed the panel, so it is taken
+			if not context.shown() then -- the menu was closed meanwhile
 				stopRecording()
 			elseif code == key then
 				stopRecording()
@@ -2985,20 +3002,2003 @@ end
 return Console
 end)()
 
+local Cursor = (function()
+-- Shows and frees the mouse while the menu is open, also in games that hide it or lock it to the middle.
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
+
+local Cursor = {}
+
+type Rule = { of: any?, property: string, blocks: (value: any) -> boolean, free: any }
+local RULES: { Rule } = {
+	{
+		-- Shows it whatever the game sets. Only executors may use this one.
+		property = "OverrideMouseIconBehavior",
+		blocks = function(value)
+			return value == Enum.OverrideMouseIconBehavior.None -- not ForceHide: Roblox does that for a gamepad
+		end,
+		free = Enum.OverrideMouseIconBehavior.ForceShow,
+	},
+	{
+		property = "MouseIconEnabled",
+		blocks = function(value)
+			return value == false
+		end,
+		free = true,
+	},
+	{
+		property = "MouseIcon", -- a crosshair, or an empty picture
+		blocks = function(value)
+			return value ~= ""
+		end,
+		free = "",
+	},
+	{
+		property = "MouseBehavior", -- not LockCurrentPosition: that is the camera turning with the right button
+		blocks = function(value)
+			return value == Enum.MouseBehavior.LockCenter
+		end,
+		free = Enum.MouseBehavior.Default,
+	},
+	{
+		of = VRService,
+		property = "LaserPointer", -- what one points with in VR
+		blocks = function(value)
+			return value == Enum.VRLaserPointerMode.Disabled
+		end,
+		free = Enum.VRLaserPointerMode.Pointer,
+	},
+}
+
+function Cursor.New(): (hold: boolean) -> ()
+	local input = UserInputService :: any
+	local connections: { RBXScriptConnection } = {}
+	local games: { [string]: any } = {} -- what the game last set, to give back
+
+	return function(hold)
+		if hold == (#connections > 0) then
+			return
+		end
+		if hold then
+			local function free(rule: Rule)
+				local object = rule.of or input
+				local value = object[rule.property]
+				if rule.blocks(value) then
+					games[rule.property] = value
+					object[rule.property] = rule.free
+				end
+			end
+			-- Many games set these again every frame, and MouseIconEnabled doesn't tell when it changes
+			local function freeAll()
+				for _, rule in RULES do
+					pcall(free, rule) -- fails for what this script may not use
+				end
+			end
+			table.insert(connections, RunService.RenderStepped:Connect(freeAll))
+			table.insert(connections, UserInputService:GetPropertyChangedSignal("MouseBehavior"):Connect(freeAll))
+			freeAll()
+		else
+			for _, connection in connections do
+				connection:Disconnect()
+			end
+			table.clear(connections)
+			for _, rule in RULES do
+				local object, value = rule.of or input, games[rule.property]
+				if value ~= nil and object[rule.property] == rule.free then -- else it was changed since
+					object[rule.property] = value
+				end
+			end
+			table.clear(games)
+		end
+	end
+end
+
+return Cursor
+end)()
+
+local Board = (function()
+-- In VR, the menu and its keyboard are on boards of their own that float in front of the player, and the laser works on
+-- them like a mouse. Roblox puts every ScreenGui on one board, which the player can fold away with everything on it.
+-- From VR.luau of roblox-drawer-ui, without what only its panel needs.
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+local VRService = game:GetService("VRService")
+
+local Board = {}
+
+type Way = "board" | "keys" -- the menu's, and the keyboard's. Files.Saved has their places by these names
+type Context = {
+	gui: ScreenGui,
+	root: Frame, -- what is in it, and goes to the menu's board
+	open: () -> boolean,
+	typing: () -> boolean, -- the keyboard is open
+	window: () -> (Vector2, Vector2), -- where the menu is on its board, and how large, in pixels
+	covers: (way: Way, at: Vector3) -> boolean, -- there is something at that point of that board. Else the laser goes on
+	still: () -> boolean, -- without animations
+	saved: any, -- by Way: position and orientation, from a player who looks straight at it
+	save: () -> (),
+	dragging: () -> boolean,
+	drag: (to: Vector3) -> (),
+}
+type Board = {
+	Float: () -> (), -- the headset was put on or off
+	Floats: () -> boolean,
+	Keys: () -> Frame?, -- what the keyboard goes in
+	Front: (way: Way) -> (), -- in front of where the player looks now
+	Aim: (way: Way, hand: Enum.UserCFrame?) -> Vector3?, -- what the laser or that hand points at
+	At: (input: InputObject) -> Vector3, -- where it is, as AbsolutePosition counts
+	Hold: (on: boolean, hand: Enum.UserCFrame?, way: Way?) -> (), -- a hand moves it. nil: the one with the laser
+	Held: () -> boolean,
+	Push: (stick: Enum.KeyCode, by: Vector3) -> (), -- while it does
+	Reset: (way: Way) -> (), -- its place
+	Destroy: () -> (),
+}
+
+-- In studs, as the player's own size makes them. Roblox's own board is 2.66 x 2, at 2.5: this is just in front
+local SIZE = Vector2.new(2.5, 1.875)
+local PIXELS = Vector2.new(1024, 768)
+Board.Pixels = PIXELS
+local HOME = CFrame.new(0, 0, -2.3)
+local KEYS_HOME = CFrame.new(0, -0.8, -1.7) * CFrame.Angles(math.rad(-25), 0, 0) -- below it and nearer, leaning back
+local THICK = 0.05
+local LAG, SMOOTH = 1.6, 8 -- it follows when it is that far from the middle of the view, about 40 degrees
+local OPENS, CLOSES, AWAY = 0.45, 0.25, 0.35 -- seconds, and studs: it comes from that much farther away
+local IN_FRONT = 0.9 -- how far away the keyboard is at most, compared with the menu behind it
+local IN_FACE = 0.5 -- studs; it doesn't get nearer than that for it
+-- Held by the laser it is as if on a stick: it turns with the hand. The sticks do the rest
+local NEAR, FAR = 0.8, 6 -- studs from the hand
+local REACH, LEAN = 2, math.rad(70) -- a second
+local DRIFT = 0.2 -- a stick counts from here
+local LEVEL = math.rad(10) -- turned to its side less than this, it is upright
+local STEEP = 0.25 -- as the cosine: 75 degrees from the player. Its back shows nothing
+local MOVED = 0.05 -- studs; less was a click
+
+local HEAD = Enum.UserCFrame.Head
+
+local function numbersOf(at: CFrame): { number }
+	return { at.X, at.Y, at.Z, at:ToOrientation() }
+end
+local function placeOf(numbers: { number }): CFrame
+	return CFrame.new(numbers[1], numbers[2], numbers[3]) * CFrame.fromOrientation(numbers[4], numbers[5], numbers[6])
+end
+local function facing(at: CFrame, eyes: Vector3): number
+	return (at.Position - eyes).Unit:Dot(at.LookVector)
+end
+
+type Layer = {
+	way: Way,
+	home: CFrame, -- from the head
+	shows: () -> boolean,
+	root: Frame,
+	surface: SurfaceGui,
+	dot: Frame, -- Roblox's own doesn't follow the laser there
+	part: Part?,
+	rest: CFrame?, -- where it is, from where the headset's positions count from. It looks away from the player
+	place: CFrame?, -- and as it is drawn: the keyboard may have to be in front of the menu
+	stands: CFrame?, -- its part
+	size: number,
+	grown: number, -- 0 to 1: how far it is open
+	following: boolean,
+}
+
+function Board.New(context: Context): Board
+	local layers: { Layer } = {} -- the menu's, then the keyboard's. None without a headset
+	local held: CFrame? = nil -- where a board is, from the hand that holds it
+	local heldOn: Layer? = nil
+	local heldBy = Enum.UserCFrame.RightHand
+	local heldFrom = CFrame.identity
+	local pushes: { [Enum.KeyCode]: Vector3 } = {}
+	local pointer: Layer? = nil -- what the laser is on
+	local pointed = Vector3.zero
+	local following: RBXScriptConnection? = nil
+	local step = `{context.gui.Name}/Board`
+
+	local function layerOf(way: Way): Layer?
+		return layers[if way == "board" then 1 else 2]
+	end
+	-- The head without how it is tilted
+	local function upright(): CFrame
+		local head = VRService:GetUserCFrame(HEAD)
+		local _, turn = head:ToOrientation()
+		return CFrame.new(head.Position) * CFrame.Angles(0, turn, 0)
+	end
+	-- Where a line meets a board, and how many times as long as "direction" it is until there
+	local function meet(layer: Layer, start: Vector3, direction: Vector3): (Vector3?, number)
+		local place = layer.place
+		if place then
+			local from, along = place:PointToObjectSpace(start), place:VectorToObjectSpace(direction)
+			if from.Z > 0 and along.Z < 0 then -- else it points away
+				local far = -from.Z / along.Z
+				local hit = (from + along * far) / layer.size
+				return Vector3.new((0.5 + hit.X / SIZE.X) * PIXELS.X, (0.5 - hit.Y / SIZE.Y) * PIXELS.Y, 0), far
+			end
+		end
+		return nil, math.huge
+	end
+	-- Roblox tells positions on the screen, which there is none of here
+	local function aim(layer: Layer, by: Enum.UserCFrame?): (Vector3?, number)
+		local hand = VRService:GetUserCFrame(by or VRService.GuiInputUserCFrame)
+		return meet(layer, hand.Position, hand.LookVector)
+	end
+	local function onKeys(): boolean -- the keyboard has the laser for itself, whatever is behind it
+		local keys = layers[2]
+		local at = if keys and keys.shows() then aim(keys) else nil
+		return at ~= nil and context.covers("keys", at)
+	end
+	-- What is dragged stays on the board it is on
+	local function point(): Vector3
+		if not context.dragging() or not pointer then
+			pointer = if onKeys() then layers[2] else layers[1]
+		end
+		if pointer then
+			pointed = aim(pointer) or pointed
+		end
+		return pointed
+	end
+	-- How much nearer to the eyes the keyboard has to be, to be in front of the menu. As much smaller, it looks as before.
+	-- Roblox draws the board last whose middle is the nearest, so that counts too.
+	local function nearer(rest: CFrame, eyes: Vector3): number
+		local menu, best = layers[1], math.huge
+		local at, large = context.window()
+		if menu.place and context.open() then
+			for x = -1, 1 do
+				for y = -1, 1 do
+					local hit, far = meet(menu, eyes, rest * Vector3.new(x * 1.17, y * 0.43, 0) - eyes) -- the keyboard's corners
+					if hit and hit.X >= at.X and hit.Y >= at.Y and hit.X <= at.X + large.X and hit.Y <= at.Y + large.Y then
+						best = math.min(best, far, (menu.place.Position - eyes).Magnitude / (rest.Position - eyes).Magnitude)
+					end
+				end
+			end
+		end
+		return math.clamp(best * IN_FRONT, math.min(1, IN_FACE / (rest.Position - eyes).Magnitude), 1)
+	end
+
+	-- Goes along with the laser. The left stick tilts and turns it, the right one moves it away, or tilts it to a side
+	local function carry(from: CFrame, at: CFrame, eyes: Vector3, passed: number): CFrame
+		local function pushed(stick: Enum.KeyCode): Vector3
+			local push = pushes[stick] or Vector3.zero
+			return if push.Magnitude < DRIFT then Vector3.zero else push * passed
+		end
+		local left, right = pushed(Enum.KeyCode.Thumbstick1), pushed(Enum.KeyCode.Thumbstick2)
+		local sideways = math.abs(right.X) > math.abs(right.Y)
+		local hand = VRService:GetUserCFrame(heldBy)
+		local leaned = from * CFrame.Angles(-(left.Y + if sideways then right.X else 0) * LEAN, left.X * LEAN, 0)
+		local faces = facing(hand * leaned, eyes)
+		if faces > STEEP or faces > facing(hand * from, eyes) then
+			from = leaned
+		end
+		local away = from.Position
+		from = from.Rotation + away.Unit * math.clamp(away.Magnitude + if sideways then 0 else right.Y * REACH, NEAR, FAR)
+		held = from
+		local to = hand * from
+		local up, turn, side = to:ToOrientation()
+		if math.abs(side) < LEVEL then
+			to = CFrame.new(to.Position) * CFrame.fromOrientation(up, turn, 0)
+		end
+		return at:Lerp(to, 1 - math.exp(-20 * passed)) -- a hand shakes
+	end
+
+	-- Where the headset's positions count from, in the game
+	local function originOf(camera: Camera): CFrame
+		if camera.HeadLocked then
+			return camera.CFrame
+		end
+		local head = VRService:GetUserCFrame(HEAD) -- the game adds its movements itself
+		return camera.CFrame * (head.Rotation + head.Position * camera.HeadScale):Inverse()
+	end
+	-- Roblox finds out what a click hits before the next frame is drawn. A game may have moved its camera until then, and
+	-- the laser with it: then the boards go along, or the click would land next to the dot.
+	local function follow()
+		local camera = workspace.CurrentCamera
+		for _, layer in if camera then layers else {} do
+			if layer.part and layer.stands then
+				layer.part.CFrame = originOf(camera) * layer.stands
+			end
+		end
+	end
+
+	local function draw(layer: Layer, camera: Camera, passed: number)
+		local shows = layer.shows()
+		if layer.way == "keys" or context.still() then
+			layer.grown = if shows then 1 else 0
+		else -- not by the clock: opening it can take longer than a frame, and that would skip most of it
+			local by = math.min(passed, 1 / 30)
+			layer.grown = math.clamp(layer.grown + (if shows then by / OPENS else -by / CLOSES), 0, 1)
+		end
+		layer.surface.Enabled = layer.grown > 0
+		if layer.grown == 0 then
+			if layer.part then
+				layer.part:Destroy()
+				layer.part = nil
+			end
+			return
+		end
+		local head = upright()
+		local kept: { number }? = context.saved[layer.way]
+		local home = head * (if kept then placeOf(kept) else layer.home)
+		local at = layer.rest or home
+		if held and layer == heldOn then
+			at = carry(held, at, head.Position, passed)
+		elseif shows and not kept then
+			local off = (at.Position - home.Position).Magnitude
+			layer.following = off > LAG or (layer.following and off > 0.05)
+			if layer.following and not context.dragging() then
+				at = at:Lerp(home, 1 - math.exp(-SMOOTH * passed))
+			end
+		end
+		layer.rest = at
+		if layer.way == "keys" then
+			layer.size = nearer(at, head.Position)
+			at = at.Rotation + head.Position + (at.Position - head.Position) * layer.size
+		end
+		layer.place = at
+
+		local board = layer.part
+		if not board or board.Parent ~= camera then -- the game may replace its camera, or clear it
+			if board then
+				board:Destroy()
+			end
+			local new = Instance.new("Part")
+			new.Name = layer.surface.Name
+			new.Anchored, new.CanCollide, new.CanTouch, new.CastShadow = true, false, false, false
+			new.Transparency = 1
+			new.Parent = camera
+			layer.part, board, layer.surface.Adornee = new, new, new
+		end
+		assert(board)
+		local part, scale = 1 - (1 - layer.grown) ^ 3, camera.HeadScale
+		local drawn, large = at * CFrame.new(0, 0, -AWAY * (1 - part)), layer.size * math.max(part, 0.01) * scale
+		board.Size = Vector3.new(SIZE.X * large, SIZE.Y * large, THICK)
+		local stands = (drawn.Rotation + drawn.Position * scale) * CFrame.new(0, 0, -THICK / 2) * CFrame.Angles(0, math.pi, 0)
+		layer.stands, board.CFrame = stands, originOf(camera) * stands
+	end
+
+	-- Roblox measures its laser at another time of the frame, when the camera can be somewhere else. Then it goes through
+	-- the board, and its dot shows through from behind. far: where the board is, in studs
+	local hiddenDot: SurfaceGui? = nil
+	local function stopLaser(far: number?)
+		pcall(function() -- not every executor may
+			local laser = if far then CoreGui:FindFirstChild("LaserPointerParabola") :: any else nil
+			if laser and laser.Range > far then
+				laser.Range = far
+			end
+		end)
+		pcall(function()
+			local camera = workspace.CurrentCamera
+			local parts = if camera and far then camera:FindFirstChild("VRCoreEffectParts") else nil
+			local cursor = if parts then parts:FindFirstChild("Cursor") else nil
+			local gui = if cursor then cursor:FindFirstChildOfClass("SurfaceGui") else nil
+			if gui and gui.Enabled then
+				gui.Enabled = false
+				hiddenDot = gui
+			elseif not far and hiddenDot then
+				hiddenDot.Enabled = true
+				hiddenDot = nil
+			end
+		end)
+	end
+
+	local function update(passed: number)
+		local camera = workspace.CurrentCamera
+		if not camera then
+			return
+		end
+		for _, layer in layers do
+			draw(layer, camera, passed)
+		end
+		local keysFirst, nearest = onKeys(), math.huge
+		for _, layer in layers do
+			local at, far = aim(layer)
+			local on = at ~= nil and layer.shows() and (context.covers(layer.way, at) or (context.dragging() and layer == pointer))
+			if layer.way == "board" and keysFirst then
+				on = false
+			end
+			if layer.part then
+				layer.part.CanQuery = on -- the laser goes by what a ray can find, and so may the game's weapons
+			end
+			layer.dot.Visible = on
+			if on and at then
+				layer.dot.Position = UDim2.fromOffset(at.X, at.Y)
+				nearest = math.min(nearest, far)
+			end
+		end
+		stopLaser(if nearest < math.huge then nearest * camera.HeadScale else nil)
+		local before = pointed
+		if point() ~= before and context.dragging() then -- always, so that a drag starts on the board it is on
+			context.drag(pointed)
+		end
+	end
+
+	local function newLayer(way: Way, root: Frame, home: CFrame, shows: () -> boolean): Layer
+		local surface = Instance.new("SurfaceGui")
+		surface.Name = `{context.gui.Name}_VR_{way}`
+		surface.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		surface.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		surface.CanvasSize = PIXELS
+		surface.AlwaysOnTop = true
+		surface.ToolPunchThroughDistance = 1000 -- a click on it doesn't also use the tool in the player's hand
+		surface.Enabled = false
+		surface.Parent = context.gui.Parent
+		root.Parent = surface
+		local dot, round, edge = Instance.new("Frame"), Instance.new("UICorner"), Instance.new("UIStroke")
+		dot.Name, dot.Visible, dot.ZIndex, dot.BorderSizePixel = "Dot", false, 100, 0
+		dot.AnchorPoint, dot.Size, dot.BackgroundColor3 = Vector2.new(0.5, 0.5), UDim2.fromOffset(12, 12), Color3.fromRGB(0, 220, 90)
+		round.CornerRadius = UDim.new(1, 0)
+		edge.Thickness, edge.Color = 1.5, Color3.new() -- seen on any color
+		round.Parent, edge.Parent, dot.Parent = dot, dot, surface
+		return {
+			way = way, home = home, shows = shows, root = root, surface = surface, dot = dot, part = nil,
+			rest = nil, place = nil, stands = nil, size = 1, grown = 0, following = false,
+		}
+	end
+	local function float(on: boolean)
+		if on == (#layers > 0) then
+			return
+		end
+		if on then
+			local keys = Instance.new("Frame")
+			keys.Name, keys.Size, keys.BackgroundTransparency = "Root", UDim2.fromScale(1, 1), 1
+			table.insert(layers, newLayer("board", context.root, HOME, context.open))
+			table.insert(layers, newLayer("keys", keys, KEYS_HOME, context.typing))
+			-- After everything that moves the camera, or it would shake, and after Roblox's laser
+			RunService:BindToRenderStep(step, 5000, update)
+			following = RunService.Heartbeat:Connect(follow)
+		else
+			RunService:UnbindFromRenderStep(step)
+			if following then
+				following:Disconnect()
+			end
+			stopLaser(nil)
+			context.root.Parent = context.gui
+			for _, layer in layers do
+				layer.surface:Destroy()
+				if layer.part then
+					layer.part:Destroy()
+				end
+			end
+			table.clear(layers)
+			held, heldOn, pointer = nil, nil, nil
+		end
+	end
+
+	return {
+		Float = function()
+			float(VRService.VREnabled)
+		end,
+		Floats = function()
+			return #layers > 0
+		end,
+		Keys = function()
+			local keys = layerOf("keys")
+			return if keys then keys.root else nil
+		end,
+		Front = function(way)
+			local layer = layerOf(way)
+			if layer then
+				layer.rest = nil
+			end
+		end,
+		Aim = function(way, hand)
+			local layer = layerOf(way)
+			return if layer then (aim(layer, hand)) else nil
+		end,
+		At = function(input)
+			return if #layers > 0 then point() else input.Position
+		end,
+		Hold = function(on, hand, way)
+			local layer = if on then layerOf(way or "board") else heldOn
+			local at = if layer then layer.rest else nil
+			if not layer or not at then
+				return
+			elseif on then
+				table.clear(pushes)
+				heldBy = hand or VRService.GuiInputUserCFrame
+				held, heldFrom, heldOn = VRService:GetUserCFrame(heldBy):ToObjectSpace(at), at, layer
+				return
+			end
+			held, heldOn = nil, nil
+			if (at.Position - heldFrom.Position).Magnitude > MOVED or at.LookVector:Dot(heldFrom.LookVector) < 0.999 then
+				-- From a player who looks straight at it
+				local head = VRService:GetUserCFrame(HEAD)
+				local by, _, turn = at.Position - head.Position, head:ToOrientation()
+				if Vector2.new(by.X, by.Z).Magnitude > 0.1 then -- else it is right above or below
+					turn = math.atan2(-by.X, -by.Z)
+				end
+				context.saved[layer.way] = numbersOf((CFrame.new(head.Position) * CFrame.Angles(0, turn, 0)):ToObjectSpace(at))
+				context.save()
+			else
+				layer.rest = heldFrom
+			end
+		end,
+		Held = function()
+			return held ~= nil
+		end,
+		Push = function(stick, by)
+			pushes[stick] = by
+		end,
+		Reset = function(way)
+			local layer = layerOf(way)
+			context.saved[way] = nil
+			if layer then
+				layer.rest = nil
+			end
+			context.save()
+		end,
+		Destroy = function()
+			float(false)
+		end,
+	}
+end
+
+return Board
+end)()
+
+local Pad = (function()
+-- Moves the focus over what can be pressed in the menu, with a gamepad. Roblox's own navigation can't be used for this:
+-- it only reaches PlayerGui. From Gamepad.luau of roblox-drawer-ui, without what only its panel needs.
+local RunService = game:GetService("RunService")
+
+local Pad = {}
+
+Pad.Delay, Pad.Repeat = 0.4, 0.09 -- seconds; a held direction goes on after the first, and then this often
+Pad.Deadzone = 0.5
+
+type Item = {
+	object: GuiObject,
+	press: () -> (),
+	adjust: ((by: number) -> ())?, -- left and right change the value instead of moving
+}
+type Context = {
+	root: GuiObject, -- it goes no further than that
+	covered: { [Instance]: GuiObject }, -- what is in there isn't found while that is visible
+	moved: () -> (), -- the focus did
+	changed: () -> (), -- the gamepad is used, or not any more
+}
+type Pad = {
+	Add: (item: Item) -> (),
+	Active: () -> boolean,
+	Start: (quietly: boolean?) -> (), -- quietly: shows no focus until the next button
+	Stop: () -> (),
+	Focus: (within: Instance) -> (),
+	Focused: () -> GuiObject?,
+	Press: () -> (),
+	Input: (key: Enum.KeyCode, held: boolean, position: Vector3) -> (), -- the D-pad and the left stick
+}
+
+-- Which way a stick is pushed, or nil
+function Pad.WayOf(position: Vector3): string?
+	local x, y = position.X, position.Y
+	if math.max(math.abs(x), math.abs(y)) < Pad.Deadzone then
+		return nil
+	elseif math.abs(x) > math.abs(y) then
+		return if x > 0 then "Right" else "Left"
+	end
+	return if y > 0 then "Up" else "Down"
+end
+
+-- Scrolls the lists it is in, and those that these are in
+local function reveal(object: GuiObject, root: GuiObject)
+	local up = object.Parent
+	while up and up ~= root do
+		if up:IsA("ScrollingFrame") then
+			local axis = if up.ScrollingDirection == Enum.ScrollingDirection.X then Vector2.xAxis else Vector2.yAxis
+			local low = (object.AbsolutePosition - up.AbsolutePosition):Dot(axis)
+			local past = low + (object.AbsoluteSize - up.AbsoluteSize):Dot(axis)
+			up.CanvasPosition += axis * (if low < 0 then low else math.max(past, 0))
+		end
+		up = up.Parent
+	end
+end
+
+function Pad.New(context: Context): Pad
+	local items: { Item } = {}
+	local focus: Item? = nil
+	local focusAt = 1
+	local quiet = false
+	local connection: RBXScriptConnection? = nil
+	local stick: string? = nil
+	local pad: { [string]: boolean } = {}
+	local direction: string? = nil
+	local nextAt = 0
+
+	local function usable(item: Item): boolean
+		local at: Instance? = item.object
+		while at and at ~= context.root do
+			local cover = context.covered[at]
+			if not at:IsA("GuiObject") or not at.Visible or (cover and cover.Visible) then
+				return false
+			end
+			at = at.Parent
+		end
+		return at ~= nil
+	end
+	local function setFocus(item: Item)
+		focus = item
+		focusAt = table.find(items, item) or 1
+		reveal(item.object, context.root)
+		if not quiet then
+			context.moved()
+		end
+	end
+	-- Shows the focus, if it wasn't there. Returns whether it did
+	local function wake(): boolean
+		local item = if quiet then focus else nil
+		quiet = false
+		if item then
+			setFocus(item)
+		end
+		return item ~= nil
+	end
+	local function first(within: Instance?): Item?
+		for _, item in items do
+			if usable(item) and (not within or item.object:IsDescendantOf(within)) then
+				return item
+			end
+		end
+		return nil
+	end
+	-- What has the focus, or what took its place if it is gone: the closest one before it
+	local function current(): Item?
+		if not focus or usable(focus) then
+			return focus
+		end
+		for index = table.find(items, focus) or math.min(focusAt, #items), 1, -1 do
+			if usable(items[index]) then
+				setFocus(items[index])
+				return focus
+			end
+		end
+		focus = first()
+		return focus
+	end
+
+	local function move(way: string)
+		local from = current()
+		if not from then
+			local start = first()
+			if start then
+				setFocus(start)
+			end
+			return
+		end
+		local vertical, forward = way == "Up" or way == "Down", way == "Down" or way == "Right"
+		if not vertical and from.adjust then
+			from.adjust(if forward then 1 else -1)
+			return
+		end
+		-- How far it goes along the direction, then across it
+		local function extent(item: Item): (number, number, number, number)
+			local low = item.object.AbsolutePosition
+			local high = low + item.object.AbsoluteSize
+			if vertical then
+				return low.Y, high.Y, low.X, high.X
+			end
+			return low.X, high.X, low.Y, high.Y
+		end
+		local near, far, low, high = extent(from)
+		local best: Item? = nil
+		local bestScore = math.huge
+		for _, item in items do
+			if item == from or not usable(item) then
+				continue
+			end
+			local itemNear, itemFar, itemLow, itemHigh = extent(item)
+			local gap = if forward then itemNear - far else near - itemFar
+			local aside = math.max(0, itemLow - high, low - itemHigh)
+			local score = gap + 2 * aside -- being off to the side counts double
+			if gap >= -2 and score < bestScore and (vertical or aside == 0) then
+				best, bestScore = item, score
+			end
+		end
+		if best then
+			setFocus(best)
+		end
+	end
+
+	local function step()
+		local held: string? = stick
+		for way, down in pad do
+			if down then
+				held = way
+			end
+		end
+		if held ~= direction then
+			direction = held
+			if held then
+				nextAt = os.clock() + Pad.Delay
+				if not wake() then
+					move(held)
+				end
+			end
+		elseif held and os.clock() >= nextAt then
+			nextAt = os.clock() + Pad.Repeat
+			move(held)
+		end
+		current()
+	end
+
+	return {
+		Add = function(item)
+			table.insert(items, item)
+			item.object.Destroying:Connect(function()
+				local index = table.find(items, item)
+				if index then
+					table.remove(items, index)
+				end
+			end)
+		end,
+		Active = function()
+			return connection ~= nil
+		end,
+		Start = function(quietly)
+			if not connection then
+				quiet = quietly == true
+				connection = RunService.RenderStepped:Connect(step)
+				context.changed()
+			end
+		end,
+		Stop = function()
+			if connection then
+				connection:Disconnect()
+				connection, focus, stick, direction, quiet = nil, nil, nil, nil, false
+				table.clear(pad)
+				context.changed()
+			end
+		end,
+		Focus = function(within)
+			local item = first(within)
+			if item then
+				setFocus(item)
+			end
+		end,
+		Focused = function()
+			local item = if quiet then nil else focus and current()
+			return if item then item.object else nil
+		end,
+		Press = function()
+			if wake() then
+				return
+			end
+			local item = focus and current()
+			if item then
+				task.spawn(item.press)
+			else
+				local start = first()
+				if start then
+					setFocus(start)
+				end
+			end
+		end,
+		Input = function(key, held, position)
+			local way = string.match(key.Name, "^DPad(%a+)$")
+			if way then
+				pad[way] = held
+			else
+				stick = Pad.WayOf(position)
+			end
+		end,
+	}
+end
+
+return Pad
+end)()
+
+local Keyboard = (function()
+-- A keyboard on the screen for a gamepad and VR, with the keys where Steam's has them. It opens for the menu's text boxes.
+-- In VR, every pull of the trigger takes the cursor out of a text box, wherever it points at. So the text is kept here,
+-- and at the end given to the box as if it had been typed in there. From Keyboard.luau of roblox-drawer-ui.
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
+
+
+local Keyboard = {}
+
+type TypeKey = (button: Enum.KeyCode, state: Enum.UserInputState, position: Vector3) -> boolean
+type Context = {
+	shared: any, -- one table for every script on this client
+	root: Frame, -- of the screen
+	menu: GuiObject, -- it is for the text boxes in there
+	board: Board.Board,
+	covers: (object: GuiObject, point: Vector3) -> boolean,
+	isPress: (input: InputObject) -> boolean,
+	onHover: (object: GuiObject, paint: (hot: boolean) -> ()) -> (),
+	mover: (parent: GuiObject, way: Board.Way) -> TextButton, -- a bar below it that moves its board
+	take: (run: TypeKey?) -> (), -- the gamepad's buttons, until it is nil. That returns whether it was for the keyboard
+	play: (effect: string) -> (),
+}
+type Keyboard = {
+	Active: () -> boolean,
+	Covers: (point: Vector3) -> boolean, -- on its board, or on the screen
+	Over: (input: InputObject) -> boolean,
+	Close: () -> (),
+	Destroy: () -> (),
+}
+
+local WIDE, HIGH, LINE, GAP = 960, 356, 44, 4 -- LINE: that with the text
+local BACK, KEY, PLAIN, HOT, LIT = Color3.fromRGB(26, 57, 76), Color3.fromRGB(39, 69, 82), Color3.fromRGB(8, 28, 43), Color3.fromRGB(78, 84, 96), Color3.fromRGB(50, 181, 255)
+local WHITE, MUTED, DARK = Color3.new(1, 1, 1), Color3.fromRGB(184, 184, 184), Color3.fromRGB(25, 25, 25)
+
+-- width: in keys. upper: with Shift. does: what a key without a character is for. button: does it too, on a gamepad
+type Spec = { width: number, text: string, upper: string?, does: string?, button: string? }
+type Key = {
+	spec: Spec,
+	button: TextButton,
+	small: TextLabel,
+	hint: TextLabel,
+	row: number,
+	middle: number,
+	emoji: string?,
+	hot: boolean,
+}
+-- 15 wide
+local function row(first: { Spec }, lower: string, upper: string, last: { Spec }): { Spec }
+	for at = 1, #lower do
+		table.insert(first, { width = 1, text = string.sub(lower, at, at), upper = string.sub(upper, at, at) })
+	end
+	return table.move(last, 1, #last, #first + 1, first)
+end
+local ROWS: { { Spec } } = {
+	row({}, "`1234567890-=", "~!@#$%^&*()_+", { { width = 2, text = "Backspace", does = "Back", button = "ButtonX" } }),
+	row({ { width = 1.5, text = "Tab", does = "Tab" } }, "qwertyuiop[]", "QWERTYUIOP{}", { { width = 1.5, text = "\\", upper = "|" } }),
+	row({ { width = 1.75, text = "Caps", does = "Caps", button = "ButtonL3" } }, "asdfghjkl;'", 'ASDFGHJKL:"', {
+		{ width = 2.25, text = "Enter", does = "Enter", button = "ButtonR2" },
+	}),
+	row({ { width = 2.25, text = "Shift", does = "Shift", button = "ButtonL2" } }, "zxcvbnm,./", "ZXCVBNM<>?", {
+		{ width = 2.75, text = "Shift", does = "Shift", button = "ButtonL2" },
+	}),
+	{
+		{ width = 1.25, text = "😀", does = "Emoji" },
+		{ width = 7.75, text = "", does = "Space", button = "ButtonY" },
+		{ width = 1.25, text = "◀", does = "Left" },
+		{ width = 1.25, text = "▶", does = "Right" },
+		{ width = 1.75, text = "Paste", does = "Paste" },
+		{ width = 1.75, text = "⌨▼", does = "Hide" },
+	},
+}
+-- One for each key with a character
+local EMOJI: { string } = {}
+for _, code in utf8.codes("😀😁😂🤣😅😊😍😘😎🤔😐🙄😏😴😢😭😡😱🤯🥳🤩😇🤗🤫😬🥺💀👻🤖👽💩👍👎👌👏🙏💪👋👀🔥✨🎉💯❤💔⭐🎮") do
+	table.insert(EMOJI, utf8.char(code))
+end
+
+function Keyboard.New(context: Context): Keyboard
+	local board = context.board
+	local target: TextBox? = nil
+	local settling = false -- the box gets the cursor for a moment, to be given the text
+	local first, openedAt = "", 0
+	local text, caret = "", 0 -- the cursor is after that many bytes
+	local shift, held, caps, emoji = false, false, false, false -- shift: for one character; held: with the trigger
+	local whole: TextButton? = nil -- made the first time
+	local line: TextLabel
+	local mover: TextButton
+	local rows: { { Key } } = {}
+	local all: { Key } = {}
+	local focus: Key? = nil -- with a gamepad
+	local connections: { RBXScriptConnection } = {}
+	local again: { run: () -> (), at: number }? = nil -- goes on while it is held
+	local way: string? = nil
+	-- While VR's trigger is held, the press can arrive again and again. Only the first one counts, until it is let go.
+	local pressed, pulled = false, false -- on a key; the trigger as a button, which ends after the click does
+
+	-- --- looks ---
+	local function characterOf(key: Key): string
+		local spec, up = key.spec, shift or held
+		if emoji and key.emoji then
+			return key.emoji
+		elseif spec.upper and (if string.find(spec.text, "%a") then up ~= caps else up) then
+			return spec.upper
+		end
+		return spec.text
+	end
+	local function paint()
+		for _, key in all do
+			local does = key.spec.does
+			local lit = (does == "Shift" and (shift or held)) or (does == "Caps" and caps) or (does == "Emoji" and emoji)
+			local on = key == focus and not VRService.VREnabled -- there, it is what the laser is on
+			if not does then
+				key.button.Text = characterOf(key)
+			end
+			key.button.BackgroundColor3 = if on then LIT elseif key.hot then HOT elseif does then PLAIN else KEY
+			key.button.TextColor3 = if on then DARK elseif lit then LIT else WHITE
+			key.small.Visible = not emoji
+		end
+	end
+	local function paintText()
+		local box = target
+		if box then
+			line.Text = if text == ""
+				then `| {box.PlaceholderText}`
+				else (string.gsub(`{string.sub(text, 1, caret)}|{string.sub(text, caret + 1)}`, "%s", " "))
+			line.TextColor3 = if text == "" then MUTED else WHITE
+			-- A long one: its end
+			line.TextXAlignment = if line.TextBounds.X > line.AbsoluteSize.X then Enum.TextXAlignment.Right else Enum.TextXAlignment.Left
+		end
+	end
+
+	-- --- typing ---
+	local function write(new: string, to: number)
+		text, caret = new, to
+		local box = target
+		if box then
+			box.Text = new
+			if box:IsFocused() then
+				box.CursorPosition = to + 1
+			end
+		end
+		paintText()
+	end
+	local function insert(what: string)
+		write(string.sub(text, 1, caret) .. what .. string.sub(text, caret + 1), caret + #what)
+	end
+	local function before(): number
+		return if caret == 0 then 0 else (utf8.offset(text, -1, caret + 1) :: number) - 1
+	end
+	local function after(): number
+		return if caret >= #text then #text else (utf8.offset(text, 2, caret + 1) :: number) - 1
+	end
+
+	-- enter: as the Enter key. done: the box already has its text
+	local function close(enter: boolean, done: boolean?)
+		local box, made = target, whole
+		if not box or not made then
+			return
+		end
+		target, again, way = nil, nil, nil
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		table.clear(connections)
+		if context.shared.DrawerUITyping == "XboxMenu" then
+			context.shared.DrawerUITyping = nil
+		end
+		context.take(nil)
+		made.Visible, mover.Visible = false, false
+		for _, key in all do
+			key.hot = false -- Roblox may not tell that the laser left it
+		end
+		if done or not box.Parent then
+			return
+		elseif box:IsFocused() then
+			box:ReleaseFocus(enter)
+		elseif enter or text ~= first then
+			local typed = text
+			settling = true
+			box:CaptureFocus()
+			task.wait()
+			box.Text = typed
+			box:ReleaseFocus(enter)
+			settling = false
+		end
+	end
+
+	-- --- keys ---
+	local function press(key: Key)
+		local does = key.spec.does
+		context.play("Click")
+		if not does then
+			insert(characterOf(key))
+			shift = false
+		elseif does == "Back" then
+			local from = before()
+			write(string.sub(text, 1, from) .. string.sub(text, caret + 1), from)
+		elseif does == "Space" then
+			insert(" ")
+		elseif does == "Tab" then
+			insert("\t")
+		elseif does == "Left" then
+			write(text, before())
+		elseif does == "Right" then
+			write(text, after())
+		elseif does == "Shift" then
+			shift = not shift
+		elseif does == "Caps" then
+			caps = not caps
+		elseif does == "Emoji" then
+			emoji = not emoji
+		elseif does == "Paste" then
+			if getclipboard then
+				local ok, copied = pcall(getclipboard)
+				if ok and type(copied) == "string" and utf8.len(copied) then
+					insert(copied)
+				end
+			else -- few executors let scripts read what was copied. Without that, the key empties the text
+				write("", 0)
+			end
+		else
+			close(does == "Enter")
+			return
+		end
+		paint()
+	end
+	local function hold(run: () -> ())
+		again = { run = run, at = os.clock() + Pad.Delay }
+		run()
+	end
+	local function pressDown(key: Key)
+		local does = key.spec.does
+		if does == "Back" or does == "Left" or does == "Right" then
+			hold(function()
+				press(key)
+			end)
+		else
+			press(key)
+		end
+	end
+	local function keyFor(name: string): Key?
+		for _, key in all do
+			if key.spec.button == name then
+				return key
+			end
+		end
+		return nil
+	end
+	local function covers(point: Vector3?): boolean
+		local made = whole
+		return target ~= nil and made ~= nil and point ~= nil
+			and (context.covers(made, point) or (mover.Visible and context.covers(mover, point)))
+	end
+	local function over(input: InputObject): boolean
+		return covers(if board.Floats() then board.Aim("keys") else input.Position)
+	end
+
+	-- --- gamepad ---
+	local function step(to: string)
+		local from = focus
+		if not from then
+			return
+		end
+		if to == "Left" or to == "Right" then
+			local keys = rows[from.row]
+			local at = table.find(keys, from) :: number
+			focus = keys[(at - 1 + (if to == "Right" then 1 else -1)) % #keys + 1]
+		else
+			local keys = rows[(from.row - 1 + (if to == "Down" then 1 else -1)) % #rows + 1]
+			local best = keys[1]
+			for _, key in keys do
+				if math.abs(key.middle - from.middle) < math.abs(best.middle - from.middle) then
+					best = key
+				end
+			end
+			focus = best
+		end
+		context.play("Hover")
+		paint()
+	end
+	local function head(to: string?)
+		if to ~= way then
+			way, again = to, nil
+			if to then
+				hold(function()
+					step(to)
+				end)
+			end
+		end
+	end
+	local function onPad(button: Enum.KeyCode, state: Enum.UserInputState, position: Vector3): boolean
+		local name, begin, ended = button.Name, state == Enum.UserInputState.Begin, state == Enum.UserInputState.End
+		if VRService.VREnabled then
+			if name == "ButtonL2" or name == "ButtonR2" then
+				if begin then
+					pulled = true
+				elseif ended then
+					pressed, pulled = false, false
+				end
+				return covers(board.Aim("keys")) -- the laser clicks. The game's gun must not
+			elseif name == "ButtonA" then
+				local aimed: Key? = nil
+				for _, key in all do
+					aimed = if key.hot then key else aimed
+				end
+				if aimed and begin then
+					pressDown(aimed)
+				elseif ended then
+					again = nil
+				end
+				return aimed ~= nil
+			elseif name ~= "ButtonB" and not keyFor(name) then
+				return false -- the sticks and the grips
+			end
+		end
+		local toward = string.match(name, "^DPad(%a+)$")
+		if button == Enum.KeyCode.Thumbstick1 then
+			head(Pad.WayOf(position))
+		elseif toward then
+			if begin then
+				head(toward)
+			elseif ended and way == toward then
+				head(nil)
+			end
+		elseif name == "ButtonL2" then
+			if begin or ended then
+				held = begin
+				paint()
+			end
+		elseif ended then
+			again = nil
+		elseif begin and name == "ButtonB" then
+			close(false)
+		elseif begin and (name == "ButtonL1" or name == "ButtonR1") then
+			hold(function()
+				write(text, if name == "ButtonL1" then before() else after())
+			end)
+		elseif begin then
+			local key = if name == "ButtonA" then focus else keyFor(name)
+			if key then
+				pressDown(key)
+			end
+		end
+		return true
+	end
+
+	-- --- opening ---
+	local function build(): TextButton
+		local function label(parent: Instance, name: string, size: number, at: UDim2, large: UDim2): TextLabel
+			local new = Instance.new("TextLabel")
+			new.Name, new.Position, new.Size, new.BackgroundTransparency = name, at, large, 1
+			new.Font, new.TextSize, new.TextColor3, new.Text = Enum.Font.SourceSans, size, MUTED, ""
+			new.Parent = parent
+			return new
+		end
+		local function round(object: Instance, radius: number)
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius, corner.Parent = UDim.new(0, radius), object
+		end
+		local made = Instance.new("TextButton") -- so that a click between the keys doesn't reach what is behind it
+		made.Name, made.Text, made.AutoButtonColor, made.Selectable = "Keyboard", "", false, false
+		made.Size, made.BackgroundColor3, made.BorderSizePixel, made.ZIndex = UDim2.new(1, -32, 0, HIGH), BACK, 0, 50
+		round(made, 6)
+		local most = Instance.new("UISizeConstraint")
+		most.MaxSize, most.Parent = Vector2.new(WIDE, math.huge), made
+		line = label(made, "Text", 24, UDim2.fromOffset(14, 0), UDim2.new(1, -28, 0, LINE))
+		line.ClipsDescendants = true
+		local characters = 0
+		for index, specs in ROWS do
+			local keys: { Key }, x = {}, 0
+			for _, spec in specs do
+				local new = Instance.new("TextButton")
+				new.Name, new.Text, new.AutoButtonColor, new.Selectable = spec.does or spec.text, spec.text, false, false
+				new.Font, new.TextSize, new.BorderSizePixel = Enum.Font.SourceSans, if spec.does then 20 else 26, 0
+				-- 4 pixels around all of the keys
+				local from, part, down = x / 15, spec.width / 15, (index - 1) / 5
+				new.Position = UDim2.new(from, 4 + GAP / 2 - from * 8, down, LINE + GAP / 2 - down * (LINE + 4))
+				new.Size = UDim2.new(part, -GAP - part * 8, 1 / 5, -GAP - (LINE + 4) / 5)
+				round(new, 4)
+				if not spec.does then
+					characters += 1
+				end
+				local letter = string.find(spec.text, "^%a$") ~= nil
+				local key: Key = {
+					spec = spec,
+					button = new,
+					small = label(new, "Small", 16, UDim2.fromOffset(6, 2), UDim2.fromOffset(16, 16)),
+					hint = label(new, "Hint", 16, UDim2.new(0, 4, 0.5, -10), UDim2.fromOffset(24, 20)),
+					row = index,
+					middle = x + spec.width / 2,
+					emoji = if spec.does then nil else EMOJI[characters],
+					hot = false,
+				}
+				key.small.Text = if letter then "" else spec.upper or ""
+				x += spec.width
+				if spec.does == "Paste" and not getclipboard then
+					new.Text = "Clear"
+				end
+				context.onHover(new, function(hot)
+					key.hot = hot
+					paint()
+				end)
+				new.InputBegan:Connect(function(input)
+					if target and context.isPress(input) and not pressed then
+						pressed = true
+						pressDown(key)
+					end
+				end)
+				new.Parent = made
+				table.insert(keys, key)
+				table.insert(all, key)
+			end
+			table.insert(rows, keys)
+		end
+		mover = context.mover(made, "keys")
+		mover.Position, mover.ZIndex = UDim2.new(0.5, 0, 0.5, HIGH / 2), 51
+		whole = made
+		return made
+	end
+	local function open(box: TextBox)
+		-- With roblox-drawer-ui running too, its keyboard opens for this box as well. The first one gets it
+		if context.shared.DrawerUITyping then
+			return
+		end
+		context.shared.DrawerUITyping = "XboxMenu"
+		target, openedAt = box, os.clock()
+		shift, held, caps, emoji = false, false, false, false
+		pressed, pulled = false, false
+		text = box.Text
+		first, caret = text, #text
+
+		local made = whole or build()
+		focus = rows[3][6] -- G, in the middle
+		local own = board.Keys()
+		made.Parent = own or context.root
+		made.AnchorPoint = Vector2.new(0.5, if own then 0.5 else 1)
+		made.Position = if own then UDim2.fromScale(0.5, 0.5) else UDim2.new(0.5, 0, 1, -16)
+		mover.Parent, mover.Visible = made.Parent, own ~= nil
+		board.Front("keys")
+		for _, key in all do
+			local name = key.spec.button
+			key.hint.Text = if name and not (own and string.find(name, "2$")) then string.sub(name, 7) else "" -- those click there
+		end
+		paint()
+		paintText()
+		made.Visible = true
+		context.take(onPad)
+
+		local function on(signal: RBXScriptSignal, run: (...any) -> ())
+			table.insert(connections, signal:Connect(run))
+		end
+		on(RunService.RenderStepped, function()
+			local repeats = again
+			if not box.Parent then
+				close(false, true)
+			elseif repeats and os.clock() >= repeats.at then
+				repeats.at = os.clock() + Pad.Repeat
+				repeats.run()
+			end
+		end)
+		on(UserInputService.InputEnded, function(input: InputObject)
+			if context.isPress(input) then
+				again, pressed = nil, pulled
+			end
+		end)
+		on(UserInputService.InputBegan, function(input: InputObject)
+			-- Elsewhere, so the box has lost the cursor by now, unless that was on the box
+			if context.isPress(input) and not over(input) and not box:IsFocused() then
+				close(false)
+			end
+		end)
+		-- Also typed with a real keyboard
+		local function sync()
+			if box:IsFocused() then
+				text = box.Text
+				caret = if box.CursorPosition > 0 then math.min(#text, box.CursorPosition - 1) else #text
+				paintText()
+			end
+		end
+		on(box:GetPropertyChangedSignal("Text"), sync)
+		on(box:GetPropertyChangedSignal("CursorPosition"), sync)
+		on(box.FocusLost, function(enter: boolean, cause: InputObject?)
+			local device = if cause then cause.UserInputType else nil
+			-- By a click: InputBegan knows where. By nothing: a script did it, but not one that reacts to it opening
+			if enter or device == Enum.UserInputType.Keyboard or (not device and os.clock() - openedAt > 0.3) then
+				close(false, true)
+			end
+		end)
+	end
+
+	local focused = UserInputService.TextBoxFocused:Connect(function(box: TextBox)
+		local pad = string.find(UserInputService:GetLastInputType().Name, "^Gamepad") ~= nil
+		if not settling and not target and box:IsDescendantOf(context.menu) and (VRService.VREnabled or pad) then
+			open(box)
+		end
+	end)
+
+	return {
+		Active = function()
+			return target ~= nil
+		end,
+		Covers = covers,
+		Over = over,
+		Close = function()
+			close(false)
+		end,
+		Destroy = function()
+			close(false, true)
+			focused:Disconnect()
+		end,
+	}
+end
+
+return Keyboard
+end)()
+
+local Window = (function()
+-- The window that the menu is in: on the screen, or on a board in VR. It opens and closes it with the shortcut, and gives
+-- the menu the mouse, a finger, the laser and the gamepad alike.
+local CoreGui = game:GetService("CoreGui")
+local GuiService = game:GetService("GuiService")
+local ContextActionService = game:GetService("ContextActionService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
+
+
+local Window = {}
+
+type Window = {
+	Open: () -> (),
+	Close: () -> (),
+	Toggle: () -> (),
+	IsOpen: () -> boolean,
+	Destroy: () -> (),
+}
+
+local HEADER = 48
+local RATIO = Console.Size.X / Console.Size.Y
+local WIDE_IN_VR = 1000 -- pixels of Board.Pixels
+local LEAST = 480
+local NAVY, HOT = Color3.fromRGB(8, 28, 43), Color3.fromRGB(78, 84, 96)
+local WHITE, MUTED, BLUE = Color3.new(1, 1, 1), Color3.fromRGB(184, 184, 184), Color3.fromRGB(50, 181, 255)
+local LEVELS: { [string]: Color3 } = {
+	Info = BLUE, Success = Color3.fromRGB(2, 183, 87), Warn = Color3.fromRGB(255, 170, 60), Error = Color3.fromRGB(216, 104, 104),
+}
+local TOAST = 4 -- seconds
+local DOUBLE = 0.35 -- seconds between two presses that count as one
+local PULL = 24 -- pixels; less was a click, as pulling the trigger shakes the laser
+local SCROLL = 1200 -- pixels a second, with the right stick
+local DRIFT = 0.2 -- a stick counts from here
+local REST = 0.1 -- what Roblox's camera takes for no movement
+
+-- Above whatever a game binds
+local PRIORITY = 1e9
+local STICKS = { Enum.KeyCode.Thumbstick1, Enum.KeyCode.Thumbstick2 }
+local BUTTONS = {
+	Enum.KeyCode.ButtonA, Enum.KeyCode.ButtonB, Enum.KeyCode.ButtonX, Enum.KeyCode.ButtonY, Enum.KeyCode.ButtonL1, Enum.KeyCode.ButtonR1,
+	Enum.KeyCode.ButtonL3, Enum.KeyCode.ButtonR3, -- only kept from the game
+	Enum.KeyCode.DPadUp, Enum.KeyCode.DPadDown, Enum.KeyCode.DPadLeft, Enum.KeyCode.DPadRight,
+	Enum.KeyCode.Thumbstick1, Enum.KeyCode.Thumbstick2,
+}
+local TYPE_BUTTONS = table.move(BUTTONS, 1, #BUTTONS, 3, { Enum.KeyCode.ButtonL2, Enum.KeyCode.ButtonR2 } :: { Enum.KeyCode }) -- for the keyboard
+local SINK, PASS = Enum.ContextActionResult.Sink, Enum.ContextActionResult.Pass
+
+local function isPress(input: InputObject): boolean
+	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+end
+local function isGamepad(input: InputObject): boolean
+	return string.find(input.UserInputType.Name, "^Gamepad") ~= nil
+end
+local function still(): boolean
+	return GuiService.ReducedMotionEnabled
+end
+local function covers(object: GuiObject, point: Vector3): boolean
+	local low = object.AbsolutePosition
+	local high = low + object.AbsoluteSize
+	return point.X >= low.X and point.X <= high.X and point.Y >= low.Y and point.Y <= high.Y
+end
+-- The innermost list there that has more to show in that direction
+local function listAt(parent: Instance, point: Vector3, axis: Vector2): ScrollingFrame?
+	local found: ScrollingFrame? = nil
+	local way = if axis.X ~= 0 then Enum.ScrollingDirection.X else Enum.ScrollingDirection.Y
+	for _, child in parent:GetChildren() do
+		if not child:IsA("GuiObject") or not child.Visible then
+			continue
+		elseif not child:IsA("ScrollingFrame") then
+			found = listAt(child, point, axis) or found
+		elseif covers(child, point) then
+			local more = child.ScrollingDirection == way and (child.AbsoluteCanvasSize - child.AbsoluteWindowSize):Dot(axis) > 0
+			found = listAt(child, point, axis) or (if more then child else found)
+		end
+	end
+	return found
+end
+local function scrollTo(list: ScrollingFrame, to: Vector2)
+	local most = list.AbsoluteCanvasSize - list.AbsoluteWindowSize
+	list.CanvasPosition = Vector2.new(math.clamp(to.X, 0, math.max(0, most.X)), math.clamp(to.Y, 0, math.max(0, most.Y)))
+end
+local function button(name: string, parent: Instance?): TextButton
+	local new = Instance.new("TextButton")
+	new.Name, new.Text, new.AutoButtonColor, new.Selectable, new.BorderSizePixel = name, "", false, false, 0
+	new.Font, new.TextSize, new.TextColor3 = Enum.Font.SourceSans, 24, WHITE
+	new.Parent = parent
+	return new
+end
+
+-- new: makes what is in it. saved: where it was, and the shortcut
+function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) -> Console.Console): Window
+	local shared_ = if getgenv then getgenv() else _G :: any
+	local last: (() -> ())? = shared_.XboxMenu
+	if last then -- the script was run again
+		last()
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name, gui.ResetOnSpawn, gui.DisplayOrder, gui.ZIndexBehavior = "XboxMenu", false, 100, Enum.ZIndexBehavior.Sibling
+	gui.Parent = if gethui then gethui() else CoreGui
+	local root = Instance.new("Frame")
+	root.Name, root.Size, root.BackgroundTransparency, root.Parent = "Root", UDim2.fromScale(1, 1), 1, gui
+	local frame = button("Window", root) -- a button, so that a click on it doesn't reach the game
+	frame.Visible, frame.BackgroundColor3 = false, NAVY
+	local header = button("Header", frame)
+	header.Size, header.BackgroundColor3 = UDim2.new(1, 0, 0, HEADER), NAVY
+	header.Text, header.TextXAlignment = "    Roblox", Enum.TextXAlignment.Left
+	local close = button("Close", header)
+	close.Text, close.TextSize, close.TextColor3, close.BackgroundColor3 = "×", 32, MUTED, NAVY
+	close.Position, close.Size = UDim2.new(1, -56, 0, 0), UDim2.fromOffset(56, HEADER)
+	local corner = button("Corner", frame)
+	corner.Position, corner.Size, corner.BackgroundTransparency, corner.ZIndex = UDim2.new(1, -20, 1, -20), UDim2.fromOffset(20, 20), 1, 20
+	for _, size in { UDim2.fromOffset(14, 3), UDim2.fromOffset(3, 14) } do
+		local line = Instance.new("Frame")
+		line.AnchorPoint, line.Position, line.Size = Vector2.one, UDim2.new(1, -3, 1, -3), size
+		line.BackgroundColor3, line.BorderSizePixel, line.Parent = MUTED, 0, corner
+	end
+
+	local open, started, destroyed = false, false, false
+	local ui: Console.Console
+	local board: Board.Board
+	local pad: Pad.Pad
+	local keyboard: Keyboard.Keyboard
+	local connections: { RBXScriptConnection } = {}
+
+	-- --- the mouse, a finger and the laser ---
+	-- What ends each hover. Roblox may not tell that it left something that was hidden
+	local hovers: { [() -> ()]: GuiObject } = {}
+	local function onHover(object: GuiObject, paint: (hot: boolean) -> ())
+		local function off()
+			hovers[off] = nil
+			paint(false)
+		end
+		object.MouseEnter:Connect(function()
+			hovers[off] = object
+			paint(true)
+		end)
+		object.MouseLeave:Connect(off)
+	end
+	type Drag = { input: InputObject, move: (position: Vector3) -> (), finish: (() -> ())? }
+	local drag: Drag? = nil
+	local function endDrag()
+		local ended = drag
+		if ended then
+			drag = nil
+			if ended.finish then
+				ended.finish()
+			end
+		end
+	end
+	local function startDrag(input: InputObject, move: (position: Vector3) -> (), finish: (() -> ())?)
+		endDrag()
+		drag = { input = input, move = move, finish = finish }
+	end
+	local function drags(input: InputObject, mouse: Enum.UserInputType): boolean
+		local from = if drag then drag.input else nil
+		-- A finger keeps its InputObject; a mouse drag moves and ends as other objects
+		return from ~= nil and (input == from or (from.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == mouse))
+	end
+	-- In VR there is no wheel, and Roblox only scrolls with a finger: hold the trigger, and the list follows the laser
+	local pulledAt = 0
+	local function startPull(input: InputObject)
+		local from = board.At(input)
+		local list: ScrollingFrame? = nil
+		local axis, start = Vector2.yAxis, Vector2.zero
+		startDrag(input, function(position)
+			local by = Vector2.new(position.X - from.X, position.Y - from.Y)
+			if not list and by.Magnitude >= PULL then
+				axis = if math.abs(by.X) > math.abs(by.Y) then Vector2.xAxis else Vector2.yAxis
+				list = listAt(frame, from, axis)
+				if list then
+					from, by, start = position, Vector2.zero, list.CanvasPosition
+				end
+			end
+			if list then
+				scrollTo(list, start - by * axis)
+				pulledAt = os.clock() -- what is let go on must not count as clicked
+			end
+		end)
+	end
+
+	-- --- its place ---
+	local function place()
+		local wide = WIDE_IN_VR
+		if board.Floats() then
+			frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+		else
+			local screen, spot = gui.AbsoluteSize, saved.spot
+			local most = math.max(1, math.min(screen.X, (screen.Y - HEADER) * RATIO))
+			wide = math.clamp(if spot then spot.width else most * 0.85, math.min(LEAST, most), most)
+			local x = if spot then spot.x else (screen.X - wide) / 2
+			local y = if spot then spot.y else (screen.Y - HEADER - wide / RATIO) / 2
+			frame.AnchorPoint = Vector2.zero
+			frame.Position = UDim2.fromOffset(math.clamp(x, 0, screen.X - wide), math.clamp(y, 0, screen.Y - HEADER))
+		end
+		frame.Size = UDim2.fromOffset(wide, wide / RATIO + HEADER)
+		frame.Visible = open or board.Floats() -- there, its board closes with an animation
+		corner.Visible = not board.Floats()
+		ui.Fit(wide)
+	end
+	local function keepSpot(x: number, y: number, width: number)
+		saved.spot = { x = x, y = y, width = width }
+		place()
+		save()
+	end
+	-- hand: with its grip. nil: the laser
+	local function hold(input: InputObject, way: Board.Way, hand: Enum.UserCFrame?)
+		startDrag(input, function() end, function()
+			board.Hold(false)
+		end)
+		board.Hold(true, hand, way)
+	end
+	-- Moves a board. Pressed twice, it goes back
+	local function holds(object: TextButton, way: Board.Way)
+		local pressedAt = -math.huge
+		object.InputBegan:Connect(function(input)
+			if not isPress(input) or not board.Floats() then
+				return
+			elseif os.clock() - pressedAt < DOUBLE then
+				pressedAt = -math.huge
+				board.Reset(way)
+			else
+				pressedAt = os.clock()
+				hold(input, way)
+			end
+		end)
+	end
+	local function newMover(parent: GuiObject?, way: Board.Way): TextButton
+		local mover = button("Mover", parent)
+		mover.AnchorPoint, mover.Size, mover.BackgroundTransparency = Vector2.new(0.5, 0), UDim2.fromOffset(196, 36), 1
+		local line, round = Instance.new("Frame"), Instance.new("UICorner")
+		line.Name, line.AnchorPoint, line.Position = "Line", Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+		line.Size, line.BorderSizePixel, line.BackgroundColor3 = UDim2.fromOffset(160, 8), 0, MUTED
+		round.CornerRadius, round.Parent, line.Parent = UDim.new(1, 0), line, mover
+		onHover(mover, function(hot)
+			line.BackgroundColor3 = if hot then BLUE else MUTED
+		end)
+		holds(mover, way)
+		return mover
+	end
+	local mover = newMover(root, "board")
+	mover.Position, mover.Visible = UDim2.new(0.5, 0, 0.5, (WIDE_IN_VR / RATIO + HEADER) / 2), false
+	holds(header, "board")
+	header.InputBegan:Connect(function(input)
+		if isPress(input) and not board.Floats() then
+			local from, at, width = input.Position, frame.Position, frame.Size.X.Offset
+			startDrag(input, function(position)
+				keepSpot(at.X.Offset + position.X - from.X, at.Y.Offset + position.Y - from.Y, width)
+			end)
+		end
+	end)
+	corner.InputBegan:Connect(function(input)
+		if isPress(input) then
+			local from, at, width = input.Position, frame.Position, frame.Size.X.Offset
+			startDrag(input, function(position)
+				keepSpot(at.X.Offset, at.Y.Offset, width + math.max(position.X - from.X, (position.Y - from.Y) * RATIO))
+			end)
+		end
+	end)
+
+	-- --- messages ---
+	local toasts = Instance.new("Frame")
+	toasts.Name, toasts.Position, toasts.Size, toasts.BackgroundTransparency = "Toasts", UDim2.new(0.5, -210, 0, HEADER + 8), UDim2.new(0, 420, 1, -HEADER - 16), 1
+	toasts.ZIndex, toasts.Parent = 30, frame
+	local rows = Instance.new("UIListLayout")
+	rows.Padding, rows.VerticalAlignment, rows.Parent = UDim.new(0, 8), Enum.VerticalAlignment.Bottom, toasts
+	-- seconds: 0 stays until it is pressed, or B on a gamepad
+	local function toast(message: string, level: string?, seconds: number?)
+		if destroyed then
+			return
+		end
+		ui.Sound(if level == "Warn" then "Error" elseif level == nil or level == "Info" then "Message" else level)
+		local one = button("Toast", toasts)
+		one.Size, one.AutomaticSize, one.BackgroundColor3 = UDim2.fromScale(1, 0), Enum.AutomaticSize.Y, NAVY
+		one:SetAttribute("Stays", seconds == 0)
+		local edge, space = Instance.new("UIStroke"), Instance.new("UIPadding")
+		edge.Color, edge.Thickness, edge.ApplyStrokeMode, edge.Parent = LEVELS[level or "Info"] or BLUE, 2, Enum.ApplyStrokeMode.Border, one
+		space.PaddingTop, space.PaddingBottom, space.PaddingLeft, space.PaddingRight = UDim.new(0, 10), UDim.new(0, 10), UDim.new(0, 14), UDim.new(0, 14)
+		space.Parent = one
+		local words = Instance.new("TextLabel")
+		words.Size, words.AutomaticSize, words.BackgroundTransparency = UDim2.fromScale(1, 0), Enum.AutomaticSize.Y, 1
+		words.Font, words.TextSize, words.TextColor3, words.TextWrapped = Enum.Font.SourceSans, 20, WHITE, true
+		words.TextXAlignment, words.Text, words.Parent = Enum.TextXAlignment.Left, message, one
+		one.Activated:Connect(function()
+			one:Destroy()
+		end)
+		if seconds ~= 0 then
+			task.delay(seconds or TOAST, one.Destroy, one)
+		end
+	end
+	local function clearToasts(): boolean -- those that stay
+		local any = false
+		for _, one in toasts:GetChildren() do
+			if one:GetAttribute("Stays") then
+				one:Destroy()
+				any = true
+			end
+		end
+		return any
+	end
+
+	-- --- opening ---
+	local holdCursor = Cursor.New()
+	local navigation = true -- Roblox's own, for a gamepad
+	local scroll, mouseAt = Vector3.zero, Vector3.zero -- the right stick; the mouse
+	local onButton: (name: string, state: Enum.UserInputState, input: InputObject) -> Enum.ContextActionResult
+	-- A stick that is pushed when the menu opens stays the game's until it is let go. Else the game would never hear of
+	-- that, and keep walking.
+	local rested: { [Enum.KeyCode]: boolean } = {}
+	local function seeSticks()
+		for _, key in STICKS do
+			rested[key] = true
+		end
+		for _, id in UserInputService:GetConnectedGamepads() do
+			for _, input in UserInputService:GetGamepadState(id) do
+				if table.find(STICKS, input.KeyCode) and input.Position.Magnitude >= REST then
+					rested[input.KeyCode] = false
+				end
+			end
+		end
+	end
+	local function setOpen(on: boolean)
+		if destroyed or on == open then
+			return
+		end
+		open = on
+		holdCursor(on)
+		if on then
+			seeSticks()
+			navigation = GuiService.GuiNavigationEnabled
+			ContextActionService:BindActionAtPriority("XboxMenu", onButton, false, PRIORITY, table.unpack(BUTTONS))
+			board.Front("board")
+			if not started then
+				started = true
+				ui.Go("Home")
+			end
+		else
+			endDrag()
+			keyboard.Close()
+			local typing = UserInputService:GetFocusedTextBox()
+			if typing and typing:IsDescendantOf(frame) then
+				typing:ReleaseFocus()
+			end
+			pad.Stop()
+			scroll = Vector3.zero
+			ContextActionService:UnbindAction("XboxMenu")
+			GuiService.GuiNavigationEnabled = navigation
+			for off in table.clone(hovers) do
+				off()
+			end
+		end
+		place()
+	end
+	close.Activated:Connect(function()
+		setOpen(false)
+	end)
+	onHover(close, function(hot)
+		close.BackgroundColor3, close.TextColor3 = if hot then HOT else NAVY, if hot then WHITE else MUTED
+	end)
+
+	-- --- the gamepad ---
+	local covered: { [Instance]: GuiObject } = {}
+	local gripped: Enum.KeyCode? = nil -- the grip that moves a board
+	local function onStick(key: Enum.KeyCode, position: Vector3): boolean -- false: it is still the game's
+		if board.Held() then
+			board.Push(key, position)
+		elseif not rested[key] then
+			rested[key] = position.Magnitude < REST
+			return false
+		end
+		return true
+	end
+	function onButton(_, state, input)
+		local key, begin = input.KeyCode, state == Enum.UserInputState.Begin
+		if table.find(STICKS, key) then
+			if not onStick(key, input.Position) then
+				return PASS
+			elseif board.Held() then
+				return SINK
+			elseif key == Enum.KeyCode.Thumbstick2 then
+				scroll = input.Position
+				return SINK
+			elseif Pad.WayOf(input.Position) then -- a resting stick still sends small changes
+				pad.Start()
+			end
+			pad.Input(key, false, input.Position)
+			return SINK
+		elseif state == Enum.UserInputState.Change then -- how hard a grip is squeezed, also before it counts as pressed
+			return if gripped == key then SINK else PASS
+		elseif board.Floats() and (key == Enum.KeyCode.ButtonL1 or key == Enum.KeyCode.ButtonR1) then
+			if not begin and gripped == key then
+				gripped = nil
+				if drag and drag.input.KeyCode == key then
+					endDrag()
+				end
+				return SINK
+			end
+			local hand = if key == Enum.KeyCode.ButtonL1 then Enum.UserCFrame.LeftHand else Enum.UserCFrame.RightHand
+			local keys, menu = board.Aim("keys", hand), board.Aim("board", hand)
+			local onKeys = keys ~= nil and keyboard.Covers(keys)
+			if not begin or drag or not (onKeys or (menu and (covers(frame, menu) or covers(mover, menu)))) then
+				return PASS -- the game's
+			end
+			gripped = key
+			hold(input, if onKeys then "keys" else "board", hand)
+			return SINK
+		end
+		if begin then
+			pad.Start()
+		end
+		if string.find(key.Name, "^DPad") then
+			pad.Input(key, begin, input.Position)
+		elseif not begin then
+			return SINK
+		elseif key == Enum.KeyCode.ButtonA then
+			pad.Press()
+		elseif key == Enum.KeyCode.ButtonB then
+			if not clearToasts() and not ui.Back() then
+				setOpen(false)
+			end
+		elseif key == Enum.KeyCode.ButtonX or key == Enum.KeyCode.ButtonY then
+			local hint = ui.Hint(key.Name)
+			if hint then
+				task.spawn(hint.run)
+			end
+		elseif key == Enum.KeyCode.ButtonL1 or key == Enum.KeyCode.ButtonR1 then
+			ui.Step(if key == Enum.KeyCode.ButtonL1 then -1 else 1)
+		end
+		return SINK
+	end
+	local function takeKeys(run: Keyboard.TypeKey?)
+		for _, key in BUTTONS do -- let go of, for the menu: it doesn't hear of that any more
+			if key == Enum.KeyCode.Thumbstick1 or string.find(key.Name, "^DPad") then
+				pad.Input(key, false, Vector3.zero)
+			end
+		end
+		scroll = Vector3.zero
+		seeSticks()
+		ContextActionService:UnbindAction("XboxMenu/Keys")
+		if run then
+			ContextActionService:BindActionAtPriority("XboxMenu/Keys", function(_, state, input: InputObject)
+				if table.find(STICKS, input.KeyCode) then
+					if not onStick(input.KeyCode, input.Position) then
+						return PASS
+					elseif board.Held() then
+						return SINK
+					end
+				end
+				return if run(input.KeyCode, state, input.Position) then SINK else PASS
+			end, false, PRIORITY + 1, table.unpack(TYPE_BUTTONS))
+		end
+	end
+
+	-- --- all of it together ---
+	pad = Pad.New({
+		root = frame,
+		covered = covered,
+		moved = function()
+			ui.Sound("Hover")
+			ui.Focused(pad.Focused())
+		end,
+		changed = function()
+			ui.Focused(pad.Focused())
+		end,
+	})
+	board = Board.New({
+		gui = gui,
+		root = root,
+		open = function()
+			return open
+		end,
+		typing = function()
+			return keyboard.Active()
+		end,
+		window = function()
+			return frame.AbsolutePosition, frame.AbsoluteSize
+		end,
+		covers = function(way, point)
+			return if way == "keys" then keyboard.Covers(point) else covers(frame, point) or covers(mover, point)
+		end,
+		still = still,
+		saved = saved,
+		save = save,
+		dragging = function()
+			return drag ~= nil
+		end,
+		drag = function(to)
+			if drag then
+				drag.move(to)
+			end
+		end,
+	})
+	ui = new({
+		press = function(object, run, adjust)
+			local function press()
+				ui.Sound("Click") -- run may play something else instead
+				run()
+			end
+			object.Activated:Connect(function()
+				if os.clock() - pulledAt > 0.25 then
+					press()
+				end
+			end)
+			pad.Add({ object = object, press = press, adjust = adjust })
+		end,
+		onHover = onHover,
+		isPress = isPress,
+		startDrag = startDrag,
+		at = function(input)
+			return board.At(input)
+		end,
+		focus = function(within)
+			if pad.Active() then
+				pad.Focus(within)
+			end
+		end,
+		covered = covered,
+		toast = toast,
+		tween = function(object, info, goal)
+			-- A zero-length tween still fires Completed
+			local playing = TweenService:Create(object, if still() then TweenInfo.new(0) else info, goal)
+			playing:Play()
+			return playing
+		end,
+		still = still,
+		shown = function()
+			return open
+		end,
+	})
+	ui.Content.Position, ui.Content.Parent = UDim2.fromOffset(0, HEADER), frame
+	keyboard = Keyboard.New({
+		shared = shared_,
+		root = root,
+		menu = frame,
+		board = board,
+		covers = covers,
+		isPress = isPress,
+		onHover = onHover,
+		mover = newMover,
+		take = takeKeys,
+		play = function(effect)
+			ui.Sound(effect)
+		end,
+	})
+	local function float()
+		board.Float()
+		mover.Visible = board.Floats()
+		place()
+	end
+	float()
+
+	local down: { [Enum.KeyCode]: boolean } = {} -- Roblox may say that a VR controller's buttons are never down
+	local function isShortcut(input: InputObject): boolean
+		if not isGamepad(input) then
+			-- A plain key also counts with Shift, Ctrl or Alt held, as games use those to sprint or crouch
+			return saved.key == Console.ComboOf(input.KeyCode) or saved.key == input.KeyCode.Name
+		end
+		local buttons = string.split(saved.pad, "+")
+		for _, name in buttons do
+			local held = false
+			for key in down do
+				held = held or key.Name == name
+			end
+			if not held then
+				return false
+			end
+		end
+		return table.find(buttons, input.KeyCode.Name) ~= nil
+	end
+	local function on(signal: RBXScriptSignal, run: (...any) -> ())
+		table.insert(connections, signal:Connect(run))
+	end
+	on(UserInputService.InputBegan, function(input: InputObject, processed: boolean)
+		local gamepad, key = isGamepad(input), input.UserInputType == Enum.UserInputType.Keyboard
+		if gamepad then
+			down[input.KeyCode] = true
+		else
+			pad.Stop() -- the mouse, a finger or the keyboard took over
+		end
+		-- Games often use the gamepad's buttons themselves. A key that is processed is typed somewhere
+		if (gamepad or (key and not processed)) and isShortcut(input) and not ui.Recording() then
+			setOpen(not open)
+			if open and gamepad then
+				pad.Start(board.Floats()) -- in VR, most use the laser
+				pad.Focus(ui.Content)
+			end
+		elseif isPress(input) and open and board.Floats() and not drag and not keyboard.Over(input) and covers(frame, board.At(input)) then
+			startPull(input) -- a slider that is pressed too takes over
+		end
+	end)
+	on(UserInputService.InputChanged, function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			mouseAt = input.Position
+		end
+		if drag and not board.Floats() and drags(input, Enum.UserInputType.MouseMovement) then
+			drag.move(input.Position)
+		end
+	end)
+	on(UserInputService.InputEnded, function(input: InputObject)
+		down[input.KeyCode] = nil
+		if drags(input, Enum.UserInputType.MouseButton1) then
+			endDrag()
+		end
+	end)
+	on(UserInputService.GamepadDisconnected, function()
+		table.clear(down)
+		pad.Stop() -- a direction that was held would go on
+	end)
+	on(UserInputService.WindowFocusReleased, function() -- let go in another program, a button sends nothing here
+		table.clear(down)
+	end)
+	on(VRService:GetPropertyChangedSignal("VREnabled"), float)
+	on(gui:GetPropertyChangedSignal("AbsoluteSize"), place)
+	on(RunService.RenderStepped, function(seconds: number)
+		if not open then
+			return
+		end
+		-- Roblox's own navigation would move a second focus, in the game. Every frame, as some games turn it back on
+		if GuiService.GuiNavigationEnabled then
+			GuiService.GuiNavigationEnabled = false
+		end
+		if GuiService.SelectedObject then
+			GuiService.SelectedObject = nil
+		end
+		if scroll.Magnitude < DRIFT or drag then
+			return
+		end
+		-- The right stick scrolls what the laser, the gamepad or the mouse is on. Over nothing that scrolls, it turns the avatar
+		local axis = if math.abs(scroll.X) > math.abs(scroll.Y) then Vector2.xAxis else Vector2.yAxis
+		local by = Vector2.new(scroll.X, -scroll.Y) * axis
+		local focused = pad.Focused()
+		local point: Vector3? = mouseAt
+		if board.Floats() then
+			point = board.Aim("board")
+		elseif focused then
+			local middle = focused.AbsolutePosition + focused.AbsoluteSize / 2
+			point = Vector3.new(middle.X, middle.Y, 0)
+		end
+		local list = if point then listAt(frame, point, axis) else nil
+		if list then
+			scrollTo(list, list.CanvasPosition + by * by.Magnitude * SCROLL * seconds)
+		elseif axis.X ~= 0 then
+			ui.Turn(by.X * seconds * 3)
+		end
+	end)
+
+	local function destroy()
+		if destroyed then
+			return
+		end
+		setOpen(false)
+		destroyed = true
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		keyboard.Destroy()
+		board.Destroy()
+		ui.Destroy()
+		gui:Destroy()
+		if shared_.XboxMenu == destroy then
+			shared_.XboxMenu = nil
+		end
+	end
+	shared_.XboxMenu = destroy
+	return {
+		Open = function()
+			setOpen(true)
+		end,
+		Close = function()
+			setOpen(false)
+		end,
+		Toggle = function()
+			setOpen(not open)
+		end,
+		IsOpen = function()
+			return open
+		end,
+		Destroy = destroy,
+	}
+end
+
+return Window
+end)()
+
 local Menu = (function()
--- Roblox's main menu of the Xbox One, in a window of drawer-ui.
+-- Roblox's main menu of the Xbox One, by itself.
 
 local Menu = {}
 
-Menu.Version = "1.1.0"
+Menu.Version = "2.0.0"
 
-local FLAG = "xboxMenuShortcut"
-
--- Window: one of drawer-ui, 1.91 or newer. Returns the tab in its panel.
-function Menu.AddTo(Window: any): any
-	assert(type(Window) == "table" and Window.AddApp ~= nil, "XboxMenu: this needs a window of drawer-ui v1.91.0 or newer")
+-- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
+function Menu.Start(): Window.Window
 	local saved = Files.Load()
-	local waiting, gone, started = false, false, false
+	local waiting = false
 	local function save()
 		if not waiting then -- a slider changes it many times a second
 			waiting = true
@@ -3008,98 +5008,43 @@ function Menu.AddTo(Window: any): any
 			end)
 		end
 	end
-
-	local ui: Console.Console
-	local shown: () -> boolean
-	local shortcut: any
-	local function useShortcut()
-		shortcut:Set(saved.key)
-		pcall(Window.Set, Window, `{FLAG}.pad`, saved.pad) -- a window with Gamepad = false doesn't have it
-	end
-	local tab, open = (Window :: any):AddApp({
-		Name = "Roblox",
-		Icon = "🎮",
-		Shape = Console.Size,
-		New = function(app: Console.App)
-			local context: any = table.clone(app :: any)
-			shown = app.shown
-			context.visited = saved.visited
-			context.shortcut = function()
-				return saved.key, saved.pad
-			end
-			context.setShortcut = function(key: string, pad: string)
-				saved.key, saved.pad = key, pad
-				useShortcut()
-				save()
-			end
-			context.moving = function()
-				return not saved.still
-			end
-			context.setMoving = function(on: boolean)
-				saved.still = not on
-				save()
-			end
-			context.music = function()
-				return saved.music
-			end
-			context.setMusic = function(percent: number)
-				saved.music = percent
-				save()
-			end
-			context.sounds = function()
-				return saved.sounds
-			end
-			context.setSounds = function(percent: number)
-				saved.sounds = percent
-				save()
-			end
-			ui = Console.New(context)
-			local hosted: any = table.clone(ui :: any)
-			hosted.Start = function()
-				if not started then -- else it is on the page the user picked in the panel
-					ui.Go("Home")
-				end
-			end
-			hosted.Destroy = function()
-				gone = true
-				ui.Destroy()
-			end
-			return hosted
-		end,
-	})
-	tab:AddLabel("Roblox's main menu, in a window of its own: look for other games and join them, see what your friends play, and change your avatar.")
-	for _, name in Console.Tabs do
-		tab:AddButton({
-			Name = if name == "Home" then "Open the main menu" elseif name == "Avatar" then "Avatar editor" else name,
-			Callback = function()
-				started = true
-				ui.Go(if name == "Avatar" then "Editor" else name)
-				open()
-			end,
-		})
-	end
-	shortcut = tab:AddKeybind({
-		Name = "Open the main menu with",
-		Flag = FLAG, -- only this way its gamepad buttons can be set
-		Hidden = function()
-			return true -- it is in the menu's own settings
-		end,
-		Callback = useShortcut, -- another profile of the window doesn't change it
-		Pressed = function()
-			if ui.Recording() then
-				return
-			elseif Window:IsOpen() and shown() then
-				Window:Close()
-			else
-				Window:Open()
-				open()
-			end
-		end,
-	})
-	useShortcut()
+	local window = Window.New(saved, save, function(app)
+		local context: any = table.clone(app :: any)
+		context.visited = saved.visited
+		context.moving = function()
+			return not saved.still
+		end
+		context.setMoving = function(on: boolean)
+			saved.still = not on
+			save()
+		end
+		context.music = function()
+			return saved.music
+		end
+		context.setMusic = function(percent: number)
+			saved.music = percent
+			save()
+		end
+		context.sounds = function()
+			return saved.sounds
+		end
+		context.setSounds = function(percent: number)
+			saved.sounds = percent
+			save()
+		end
+		context.shortcut = function()
+			return saved.key, saved.pad
+		end
+		context.setShortcut = function(key: string, pad: string)
+			saved.key, saved.pad = key, pad
+			save()
+		end
+		return Console.New(context)
+	end)
+	window.Open()
 	task.spawn(function() -- for "Recently Played"
 		local ok, found = pcall(Games.Details, game.GameId)
-		if ok and not gone then
+		if ok then
 			local visited, now = saved.visited, found.game
 			for index = #visited, 1, -1 do
 				if visited[index].universe == now.universe or index >= 12 then
@@ -3110,7 +5055,7 @@ function Menu.AddTo(Window: any): any
 			save()
 		end
 	end)
-	return tab
+	return window
 end
 
 return Menu

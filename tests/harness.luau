@@ -229,14 +229,13 @@ local camera = newInstance("Camera")
 camera.fake.ViewportSize = roblox.Vector2.new(1000, 700)
 camera.FieldOfView, camera.HeadScale, camera.HeadLocked, camera.CFrame = 70, 1, true, roblox.CFrame.new()
 local files, printed, genv = {}, {}, {}
-local library = fs.readFile(assert(process.env.DRAWER_UI, "run node check.mjs, which gets drawer-ui"))
 local menu = fs.readFile("dist/XboxMenu.lua")
 local env
 env = {
 	game = {
 		GameId = 1,
 		GetService = function(_, name) return assert(services[name], name) end,
-		HttpGet = function(_, url) return if string.find(url, "XboxMenu", 1, true) then menu else library end,
+		HttpGet = function() return menu end,
 	},
 	workspace = { CurrentCamera = camera },
 	loadstring = function(source)

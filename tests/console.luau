@@ -107,19 +107,9 @@ h.test(function()
 		PromptSaveAvatar = function(_, description, rig) table.insert(saves, { description = description, rig = rig.Name }) task.defer(savedSignal.Fire, savedSignal, env.Enum.AvatarPromptResult[answer]) end,
 	}
 
-	local W = env.loadstring([[local W = loadstring(game:HttpGet(""))():CreateWindow({ Title = "x", Store = false })
-		W:AddTab({ Name = "Main" }) loadstring(game:HttpGet("XboxMenu"))().AddTo(W) W:AddSettingsTab() return W]])()
-	task.wait(0.05)
-	W:Open()
-	task.wait(0.05)
-	local window = root:find("Roblox")
-	while window and not window:find("Canvas") and window.Name do -- the tab has that name too
-		window = nil
-		for _, object in root:GetDescendants() do if object.Name == "Roblox" and object:FindFirstChild("Header") then window = object end end
-	end
-	is(window.Visible, false, "no window until it is opened")
-	local page = root:find("Drawer"):find("Pages"):find("Roblox")
-	local function open(name) click(page:find(name):find("Action")) task.wait(0.05) end
+	local function start() local W = env.loadstring(env.game:HttpGet("XboxMenu"))().Start() task.wait(0.1) return W end
+	local W = start()
+	local window = root:find("XboxMenu"):find("Window")
 	local canvas = nil
 	local function screen() -- the one in front
 		local top
@@ -129,7 +119,6 @@ h.test(function()
 		end
 		return top
 	end
-	open("Open the main menu")
 	canvas = window:find("Canvas")
 	is(window.Visible, true, "in a window of its own")
 	is(window.Size.X.Offset <= 1000 and window.Size.Y.Offset <= 700, true, "that fits the screen")
@@ -166,9 +155,7 @@ h.test(function()
 	click(screen():find("Next"))
 	click(screen():find("Next"))
 	is(screen():find("Picture").Image, "rbxassetid://555", "and the others")
-	W:Open()
-	h.input.held = {}
-	h.bound["DrawerUI/x/Panel"].fn("", env.Enum.UserInputState.Begin, { UserInputType = env.Enum.UserInputType.Gamepad1, KeyCode = env.Enum.KeyCode.ButtonB, Position = V3.zero })
+	h.bound.XboxMenu.fn("", env.Enum.UserInputState.Begin, { UserInputType = env.Enum.UserInputType.Gamepad1, KeyCode = env.Enum.KeyCode.ButtonB, Position = V3.zero })
 	is(screen():find("About") ~= nil, true, "closed again")
 	local function toast() local last for _, object in root:GetDescendants() do if object.ClassName == "TextLabel" and (string.find(object.Text, "favorites", 1, true) or string.find(object.Text, "rat", 1, true)) then last = object.Text end end return last end
 	local star = screen():find("Favorite")
@@ -223,15 +210,13 @@ h.test(function()
 		end
 		task.wait(0.05)
 	end
-	local function up() return `{W:IsOpen()} {window.Visible}` end
+	local function up() return `{W.IsOpen()} {window.Visible}` end
 	press(Code.Home)
 	is(up(), "false false", "the shortcut closes it")
 	press(Code.Home)
-	is(up(), "true true", "and opens it, with the panel")
+	is(up(), "true true", "and opens it")
 	click(window:find("Close"))
-	press(Code.Home)
-	is(up(), "true true", "also if only the panel is open")
-	W:Close()
+	is(up(), "false false", "its own button closes it")
 	press(Code.ButtonL1, Code.ButtonR3)
 	is(up(), "true true", "on a gamepad too")
 	click(screen():find("Settings"))
@@ -259,7 +244,7 @@ h.test(function()
 	click(screen():find("Shortcut"))
 	press(Code.M)
 	click(screen():find("Shortcut"))
-	W:Close()
+	W.Close()
 	press(Code.M)
 	is(up(), "true true", "closed while it waits for a key: the shortcut still works")
 	click(screen():find("Back"))
@@ -308,10 +293,11 @@ h.test(function()
 	click(screen():find("Friends"))
 
 	-- --- the avatar ---
-	W:Close() W:Open()
+	W.Close() W.Open()
 	task.wait(0.05)
 	is(`{window.Visible} {screen():find("List") ~= nil}`, "true true", "still there after closing the menu")
-	open("Avatar editor")
+	click(screen():find("Avatar"))
+	click(screen():find("Avatar Editor"))
 	task.wait(0.1)
 	local cards = screen():find("Cards")
 	is(`{prompted} {#drawn} {drawn[1].rig}`, "1 1 R6", "asked once, drawn as what it is")
@@ -361,10 +347,10 @@ h.test(function()
 	local function pad(code)
 		local event = { UserInputType = env.Enum.UserInputType.Gamepad1, KeyCode = code, Position = V3.zero }
 		h.input.held[code] = true
-		h.bound["DrawerUI/x/Panel"].fn("", env.Enum.UserInputState.Begin, event)
+		h.bound.XboxMenu.fn("", env.Enum.UserInputState.Begin, event)
 		h.frame:Fire(0.016)
 		h.input.held[code] = nil
-		local still = h.bound["DrawerUI/x/Panel"] -- else that closed the menu
+		local still = h.bound.XboxMenu -- else that closed the menu
 		if still then still.fn("", env.Enum.UserInputState.End, event) end
 		h.frame:Fire(0.016)
 		task.wait(0.05)
@@ -377,7 +363,6 @@ h.test(function()
 	pad(Key.DPadDown)
 	pad(Key.DPadDown)
 	is(lights(), "Avatar", "it reaches what is in the window")
-	is(root:find("Ring").Visible, false, "which has its own highlight")
 	click(screen():find("Home"))
 	pad(Key.ButtonR1)
 	is(`{screen():find("Outfits") ~= nil} {lights()}`, "true Avatar", "the shoulder buttons switch its tabs")
@@ -385,20 +370,17 @@ h.test(function()
 	is(screen():find("Outfits") ~= nil, true, "X does nothing here")
 	pad(Key.ButtonY)
 	is(screen():find("Cards") ~= nil, true, "Y opens the editor")
-	W:Toast("Stays", "Error", 0)
-	pad(Key.ButtonB) -- first the message
+	pad(Key.ButtonB) -- the game that could not be joined is still in one
 	is(screen():find("Cards") ~= nil, true, "B clears a message first")
 	pad(Key.ButtonB)
 	is(`{window.Visible} {screen():find("Cards")}`, "true nil", "B goes back")
 	pad(Key.ButtonB)
-	is(`{window.Visible} {W:IsOpen()}`, "false true", "then closes the window")
-	pad(Key.ButtonB)
-	is(W:IsOpen(), false, "then the menu")
+	is(`{window.Visible} {W.IsOpen()}`, "false false", "then closes the menu")
 
 	-- --- without an answer ---
-	W:Open()
+	W.Open()
 	down = true
-	open("Friends")
+	click(screen():find("Friends"))
 	click(screen():find("Games"))
 	click(screen():find("Search"))
 	box = screen():find("Box")
@@ -406,7 +388,7 @@ h.test(function()
 	box:ReleaseFocus(true)
 	task.wait(0.05)
 	is(screen():find("Note").Text, "Could not connect to ROBLOX. Please try again later.", "says so")
-	W:Destroy()
+	W.Destroy()
 	is(#root:GetChildren(), 0, "nothing is left")
 	down = false
 	is(h.frame:Count(), 0, "nor goes on")
@@ -447,11 +429,7 @@ h.test(function()
 		return { model }
 	end
 	h.gui.ReducedMotionEnabled = false
-	local M = env.loadstring([[local W = loadstring(game:HttpGet(""))():CreateWindow({ Title = "m", Store = false })
-		loadstring(game:HttpGet("XboxMenu"))().AddTo(W) return W]])()
-	M:Open()
-	page = root:find("Drawer"):find("Pages"):find("Roblox")
-	open("Open the main menu")
+	local M = start()
 	task.wait(0.05)
 	for _, object in root:GetDescendants() do if object.Name == "Canvas" then canvas = object end end
 	local world = canvas:find("World")
@@ -491,13 +469,13 @@ h.test(function()
 	local music = root:find("Music")
 	h.beat:Fire(0.016)
 	is(`{music.IsPlaying} {music.Looped} {music.Volume} {music.SoundId}`, "true true 0.5 asset:DrawerUI/xbox/music.ogg", "the old music")
-	M:Close()
+	M.Close()
 	h.beat:Fire(0.016)
 	is(music.IsPlaying, false, "only while the menu is open")
 	local before = city:find("Slide").CFrame.Position.X
 	h.frame:Fire(1)
 	is(city:find("Slide").CFrame.Position.X, before, "still while the menu is closed")
-	M:Open()
+	M.Open()
 	local function heard(run) -- what it plays, by name
 		task.wait(0.15)
 		local count, names = #h.played, {}
@@ -526,10 +504,10 @@ h.test(function()
 	h.beat:Fire(0.016)
 	is(`{music.IsPlaying} {math.round(music.Volume * 100)}`, "true 75", "louder")
 	is(heard(function() click(screen():find("Back")) end), "ScreenChange", "another page")
-	is(string.find(heard(function() click(page:find("Home") or page:find("Friends"):find("Action")) end), "SoundClick", 1, true) ~= nil, true, "the panel keeps its own")
 	click(screen():find("Home"))
 
-	open("Avatar editor")
+	click(screen():find("Avatar"))
+	click(screen():find("Avatar Editor"))
 	task.wait(0.1)
 	is(`{world.Visible} {screen():find("View"):find("room") ~= nil} {screen():find("Carpet")}`, "false true nil", "the old room, instead of the world")
 	click(screen():find("Full View"))
@@ -538,54 +516,15 @@ h.test(function()
 	is(`{screen():find("Tools").Visible} {screen():find("Tools").Position.X.Offset}`, "true 0", "and all of it again")
 	click(screen():find("Back"))
 	is(`{world.Visible}`, "true", "back in front of the world")
-	M:Destroy()
+	M.Destroy()
 	is(h.frame:Count(), 0, "it stops with the window")
 	task.wait(0.6)
 	local saved = serde.decode("json", files["DrawerUI/xbox/saved.json"])
 	is(`{saved.still} {saved.music} {#saved.visited} {saved.visited[1].universe} {saved.key} {saved.pad}`, "false 75 1 7 M None", "it remembers the settings and the games")
 	for _, broken in { "{", "[]", '{"music":"loud","visited":[{"universe":"x"},5]}' } do
 		files["DrawerUI/xbox/saved.json"] = broken
-		local B = env.loadstring([[local W = loadstring(game:HttpGet(""))():CreateWindow({ Title = "b", Store = false })
-			loadstring(game:HttpGet("XboxMenu"))().AddTo(W) return W]])()
-		task.wait(0.05)
-		B:Destroy()
+		start().Destroy()
 	end
-	is(pcall(env.loadstring(env.game:HttpGet("XboxMenu"))().AddTo, {}), false, "an older drawer-ui: it says so")
 	h.gui.ReducedMotionEnabled = true
 	for path in files do if string.find(path, "DrawerUI/xbox/", 1, true) then files[path] = nil end end
-
-	-- --- in VR, beside the menu ---
-	me.FindFirstChildOfClass = function() return nil end
-	h.vr.VREnabled = true
-	h.vr.hands.Head, h.vr.hands.RightHand = CF.new(0, 5, 0), CF.new(0, 5, 0)
-	local V = env.loadstring([[local W = loadstring(game:HttpGet(""))():CreateWindow({ Title = "v", Store = false, Dashboard = true })
-		W:AddTab({ Name = "Main" }) loadstring(game:HttpGet("XboxMenu"))().AddTo(W) W:AddTab({ Name = "Notes", App = true }) W:AddSettingsTab() return W]])()
-	task.wait(0.05)
-	local function frame() h.frame:Fire(0.016) task.wait(0.02) end
-	V:Open()
-	frame() frame()
-	local bar = root:find("DrawerUI_v_VR_Bar"):find("Dashboard")
-	local function sideWith(name)
-		for _, way in { "Left", "Right" } do
-			local gui = root:find(`DrawerUI_v_VR_Side{way}`)
-			if gui and gui:find("Title").Text == name then return gui end
-		end
-		return nil
-	end
-	click(bar:find("Apps"):find("Roblox"))
-	frame() frame()
-	local side = sideWith("Roblox")
-	is(`{side.Enabled} {side:find("Canvas") ~= nil} {side:find("Rows"):find("Game 1") ~= nil}`, "true true true", "opens beside the menu, on its first page")
-	is(`{side:find("Side").Size.X.Offset} {side:find("Side").Size.Y.Offset <= 768} {side:find("List").Visible}`, "1000 true false", "wide, on a board of its own")
-	click(bar:find("Apps"):find("Notes"))
-	frame()
-	local notes = sideWith("Notes")
-	is(`{notes:find("Side").Size.X.Offset < 1000} {notes:find("List").Visible}`, "true true", "another app is as large as the menu")
-	click(sideWith("Roblox"):find("Close"))
-	frame()
-	is(sideWith("Roblox"), nil, "closed")
-	click(bar:find("Apps"):find("Roblox"))
-	frame()
-	is(sideWith("Roblox"):find("Rows"):find("Game 1") ~= nil, true, "and as it was")
-	V:Destroy()
 end)

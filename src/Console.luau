@@ -17,7 +17,7 @@ local Console = {}
 Console.Size = Vector2.new(1920, 1080)
 Console.Tabs = { "Home", "Avatar", "Games", "Friends" }
 
--- What drawer-ui gives an app, see AppContext there
+-- What the window gives the menu to work with, see Window.luau
 export type App = {
 	press: (button: TextButton, run: () -> (), adjust: ((by: number) -> ())?) -> (), -- with the mouse, the laser or a gamepad
 	onHover: (object: GuiObject, paint: (hot: boolean) -> ()) -> (),
@@ -93,14 +93,13 @@ local LEFT, WIDE = 100, 1720 -- what is on every TV
 local TOP = 254 -- where the pages start, below the tabs
 local PER_ROW = 24 -- games in a row of the list. More would be slow to draw
 
--- As drawer-ui names and orders them
 local MODIFIERS = {
 	{ name = "Ctrl", left = Enum.KeyCode.LeftControl, right = Enum.KeyCode.RightControl },
 	{ name = "Alt", left = Enum.KeyCode.LeftAlt, right = Enum.KeyCode.RightAlt },
 	{ name = "Shift", left = Enum.KeyCode.LeftShift, right = Enum.KeyCode.RightShift },
 }
 -- A key with the modifiers that are held. A modifier alone is just itself
-local function comboOf(key: Enum.KeyCode): string
+function Console.ComboOf(key: Enum.KeyCode): string
 	local combo = ""
 	for _, modifier in MODIFIERS do
 		if key == modifier.left or key == modifier.right then
@@ -240,7 +239,7 @@ function Console.New(context: Context): Console
 	local effects: { [string]: Sound } = {}
 	local waiting: Sound? = nil
 	local playedAt = -math.huge
-	-- One press can mean several things: only the last one is heard, as in Sounds.luau
+	-- One press can mean several things: only the last one is heard
 	local function play(name: string): boolean
 		local effect = effects[name]
 		if not effect then
@@ -1862,7 +1861,7 @@ function Console.New(context: Context): Console
 			local code = input.KeyCode
 			if input.UserInputType == Enum.UserInputType.Keyboard then
 				if code.Name ~= "Unknown" and code ~= Enum.KeyCode.Escape then
-					key, combo = code, comboOf(code)
+					key, combo = code, Console.ComboOf(code)
 				end
 			elseif (string.find(code.Name, "^Button[ABXYLR]") or string.find(code.Name, "^DPad")) and not table.find(buttons, code.Name) then
 				table.insert(buttons, code.Name)
@@ -1872,7 +1871,7 @@ function Console.New(context: Context): Console
 		table.insert(recording, UserInputService.InputEnded:Connect(function(input)
 			local code = input.KeyCode
 			local oldKey, oldPad = context.shortcut()
-			if not context.shown() then -- that closed the panel, so it is taken
+			if not context.shown() then -- the menu was closed meanwhile
 				stopRecording()
 			elseif code == key then
 				stopRecording()
