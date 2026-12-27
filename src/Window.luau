@@ -32,7 +32,7 @@ local WIDE_IN_VR = 1000 -- pixels of Board.Pixels
 local NAVY, HOT = Color3.fromRGB(8, 28, 43), Color3.fromRGB(78, 84, 96)
 local WHITE, MUTED, BLUE = Color3.new(1, 1, 1), Color3.fromRGB(184, 184, 184), Color3.fromRGB(50, 181, 255)
 local LEVELS: { [string]: Color3 } = {
-	Info = BLUE, Success = Color3.fromRGB(2, 183, 87), Warn = Color3.fromRGB(255, 170, 60), Error = Color3.fromRGB(216, 104, 104),
+	Info = BLUE, Success = Color3.fromRGB(2, 183, 87),
 }
 local TOAST = 4 -- seconds
 local SMALL = 0.9 -- its size when it starts to open
@@ -111,7 +111,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local root = Instance.new("Frame")
 	root.Name, root.Size, root.BackgroundTransparency, root.Parent = "Root", UDim2.fromScale(1, 1), 1, gui
 	local frame = button("Window", root) -- a button, so that a click on it doesn't reach the game
-	frame.Visible, frame.BackgroundColor3 = false, NAVY
+	frame.Visible, frame.BackgroundTransparency = false, 1 -- the pages have a background, or let the game through
 	frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
 	local close = button("Close", frame) -- for the mouse and the laser; the old menu had none
 	close.Text, close.TextSize, close.TextColor3, close.BackgroundColor3, close.BackgroundTransparency = "×", 32, MUTED, HOT, 1
@@ -237,15 +237,13 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	toasts.ZIndex, toasts.Parent = 30, frame
 	local rows = Instance.new("UIListLayout")
 	rows.Padding, rows.VerticalAlignment, rows.Parent = UDim.new(0, 8), Enum.VerticalAlignment.Bottom, toasts
-	-- seconds: 0 stays until it is pressed, or B on a gamepad
-	local function toast(message: string, level: string?, seconds: number?)
+	local function toast(message: string, level: string?)
 		if destroyed then
 			return
 		end
-		ui.Sound(if level == "Warn" then "Error" elseif level == nil or level == "Info" then "Message" else level)
+		ui.Sound(if level == nil or level == "Info" then "Message" else level)
 		local one = button("Toast", toasts)
 		one.Size, one.AutomaticSize, one.BackgroundColor3 = UDim2.fromScale(1, 0), Enum.AutomaticSize.Y, NAVY
-		one:SetAttribute("Stays", seconds == 0)
 		local edge, space = Instance.new("UIStroke"), Instance.new("UIPadding")
 		edge.Color, edge.Thickness, edge.ApplyStrokeMode, edge.Parent = LEVELS[level or "Info"] or BLUE, 2, Enum.ApplyStrokeMode.Border, one
 		space.PaddingTop, space.PaddingBottom, space.PaddingLeft, space.PaddingRight = UDim.new(0, 10), UDim.new(0, 10), UDim.new(0, 14), UDim.new(0, 14)
@@ -257,19 +255,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		one.Activated:Connect(function()
 			one:Destroy()
 		end)
-		if seconds ~= 0 then
-			task.delay(seconds or TOAST, one.Destroy, one)
-		end
-	end
-	local function clearToasts(): boolean -- those that stay
-		local any = false
-		for _, one in toasts:GetChildren() do
-			if one:GetAttribute("Stays") then
-				one:Destroy()
-				any = true
-			end
-		end
-		return any
+		task.delay(TOAST, one.Destroy, one)
 	end
 
 	-- --- opening ---
@@ -423,7 +409,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		elseif key == Enum.KeyCode.ButtonA then
 			pad.Press()
 		elseif key == Enum.KeyCode.ButtonB then
-			if not clearToasts() and not ui.Back() then
+			if not ui.Back() then
 				setOpen(false)
 			end
 		elseif key == Enum.KeyCode.ButtonX or key == Enum.KeyCode.ButtonY then

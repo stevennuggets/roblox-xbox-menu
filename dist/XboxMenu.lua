@@ -11,7 +11,7 @@ local SAVED = `{Files.Folder}/saved.json`
 
 type Visited = { universe: number, place: number, name: string }
 type Saved = {
-	still: boolean, -- no moving world behind it
+	background: string, -- one of BACKGROUNDS in Console.luau
 	auto: boolean, -- it runs again in the next game
 	music: number, -- how loud, in percent
 	sounds: number,
@@ -65,7 +65,8 @@ function Files.Load(): Saved
 	end
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
-		still = found.still == true, auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
+		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}
@@ -672,7 +673,7 @@ end)()
 
 local Scenery = (function()
 -- The moving worlds behind Roblox's old main menu, and the room of its avatar editor, for Console.luau.
--- They belong to Roblox and aren't part of this library: it shows them if they are in Files.Folder.
+-- They belong to Roblox and aren't part of this menu: it shows them if they are in Files.Folder.
 -- What moves in a world, and the camera's ways through it, are attributes in its file.
 local RunService = game:GetService("RunService")
 
@@ -884,6 +885,64 @@ function Scenery.World(shown: () -> boolean, still: () -> boolean): World
 			if connection then
 				connection:Disconnect()
 			end
+			whole:Destroy()
+		end,
+	}
+end
+
+-- The same worlds as a recording that is blurred already: Roblox can't blur a ViewportFrame. (Its UIBlur could, but
+-- only works in Studio yet.) blur-1.jpg and so on have small pictures in rows, RATE for each second, and it fades from
+-- each one to the next.
+local ACROSS, DOWN, RATE = 4, 7, 10
+local SMALL = Vector2.new(256, 144)
+local PICTURES = #WORLDS * STAY * RATE
+function Scenery.Film(shown: () -> boolean, still: () -> boolean): World
+	local whole = Instance.new("Frame")
+	whole.Name, whole.Size, whole.BackgroundTransparency = "Film", UDim2.fromScale(1, 1), 1
+	local function layer(name: string, z: number): ImageLabel
+		local label = Instance.new("ImageLabel")
+		label.Name, label.Size, label.ZIndex = name, UDim2.fromScale(1, 1), z
+		label.BackgroundTransparency, label.BorderSizePixel, label.ScaleType = 1, 0, Enum.ScaleType.Crop
+		label.ImageRectSize = SMALL - Vector2.new(2, 2) -- without the edge, where the one next to it shines through
+		label.Parent = whole
+		return label
+	end
+	-- Coming is behind the others: Roblox only loads what it draws, and the next file has to be there in time
+	local coming, below, above = layer("Coming", 1), layer("Below", 2), layer("Above", 3)
+	local black = Instance.new("Frame")
+	black.Name, black.Size, black.ZIndex = "Black", UDim2.fromScale(1, 1), 4
+	black.BackgroundColor3, black.BorderSizePixel = NIGHT, 0
+	black.Parent = whole
+	local files: { [number]: string } = {}
+	local function put(label: ImageLabel, picture: number)
+		local index = picture % PICTURES
+		local file = index // (ACROSS * DOWN) + 1
+		files[file] = files[file] or Files.Asset(`blur-{file}.jpg`) or ""
+		label.Image = files[file]
+		label.ImageRectOffset = Vector2.new(index % ACROSS, index // ACROSS % DOWN) * SMALL + Vector2.one
+	end
+	local at, light = 0, 0 -- seconds; 0 to 1: how far it came out of the night
+	local function draw()
+		local picture = at * RATE // 1
+		put(below, picture)
+		put(above, picture + 1)
+		put(coming, picture + ACROSS * DOWN)
+		above.ImageTransparency = 1 - (at * RATE - picture)
+		black.BackgroundTransparency = if still() then 1 else light * light * (3 - 2 * light)
+	end
+	draw()
+	local connection = RunService.RenderStepped:Connect(function(seconds)
+		if shown() and whole.Visible and not still() and (light > 0 or below.IsLoaded) then
+			at += seconds
+			light = math.min(1, light + seconds / FIRST)
+			draw()
+		end
+	end)
+	return {
+		Frame = whole,
+		Destroy = function()
+			connection:Disconnect()
+			whole:Destroy()
 		end,
 	}
 end
@@ -915,15 +974,15 @@ type App = {
 	at: (input: InputObject) -> Vector3,
 	focus: (within: Instance) -> (), -- the gamepad goes on in there
 	covered: { [Instance]: GuiObject }, -- it doesn't find what is in there while that is visible
-	toast: (message: string, level: string?, seconds: number?) -> (),
+	toast: (message: string, level: string?) -> (),
 	tween: (object: Instance, info: TweenInfo, goal: { [string]: any }) -> Tween, -- at once for those who want no motion
 	still: () -> boolean, -- they do
 	shown: () -> boolean, -- the user sees it
 }
 type Context = App & {
 	visited: { Games.Game }, -- the last one first
-	moving: () -> boolean, -- with the world behind it, if that is there
-	setMoving: (on: boolean) -> (),
+	background: () -> string, -- one of BACKGROUNDS
+	setBackground: (name: string) -> (),
 	auto: () -> boolean?, -- it runs again in the next game. nil: this executor can't
 	setAuto: (on: boolean) -> (),
 	music: () -> number, -- how loud, in percent
@@ -971,8 +1030,27 @@ local GREEN, RED = Color3.fromRGB(2, 183, 87), Color3.fromRGB(216, 104, 104)
 local LIGHT = Color3.fromRGB(184, 184, 184)
 local LINE = Color3.fromRGB(78, 78, 78)
 local DARK = Color3.fromRGB(25, 25, 25)
+local OK = Color3.fromRGB(0, 162, 255)
+local WRONG = "An Error Occurred" -- the title for all that has none of its own
 local THIN, BOLD = Enum.Font.SourceSansLight, Enum.Font.SourceSansBold
 local CENTER = Enum.TextXAlignment.Center
+
+-- What can be behind the pages, the best one first
+local BACKGROUNDS: { { name: string, about: string, there: () -> boolean } } = {
+	{ name = "Blurred", about = "The moving worlds, as on the Xbox", there = function()
+		return Files.Has("blur-1.jpg")
+	end },
+	{ name = "Sharp", about = "The worlds in 3D. Slower", there = function()
+		return Scenery.Has("City")
+	end },
+	{ name = "Picture", about = "Stands still", there = function()
+		return true
+	end },
+	{ name = "Game", about = "The game you are in, darker", there = function()
+		return true
+	end },
+}
+local SHADE = 0.25 -- how much of the game comes through
 
 -- The app's sounds, by what the panel calls them
 local EFFECTS: { [string]: string } = {
@@ -1100,15 +1178,40 @@ function Console.New(context: Context): Console
 	local scale = make("UIScale", {}, canvas)
 	make("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(120, 130, 150)) }, content)
 	local world: Scenery.World? = nil
+	local worldIs = "" -- which background it is for
 	local worldHidden = false -- the room of the avatar editor is in front of it
+	-- The one the user chose, or the next one if its files aren't there
+	local function backgroundOf(): number
+		local from = 1
+		for index, one in BACKGROUNDS do
+			if one.name == context.background() then
+				from = index
+			end
+		end
+		while not BACKGROUNDS[from].there() do -- the picture always is
+			from += 1
+		end
+		return from
+	end
 	local function paintWorld()
-		if context.moving() and not world and Scenery.Has("City") then
-			local new = Scenery.World(context.shown, context.still)
+		local name = BACKGROUNDS[backgroundOf()].name
+		if world and worldIs ~= name then
+			world.Destroy()
+			world = nil
+		end
+		if not world and (name == "Blurred" or name == "Sharp") then
+			local new = (if name == "Blurred" then Scenery.Film else Scenery.World)(context.shown, context.still)
 			new.Frame.ZIndex, new.Frame.Parent = 0, content
-			world = new
+			world, worldIs = new, name
 		end
 		if world then
-			world.Frame.Visible = context.moving() and not worldHidden
+			world.Frame.Visible = not worldHidden
+		end
+		local through = name == "Game" and not worldHidden
+		content.BackgroundTransparency = if through then SHADE else 0
+		local picture = content:FindFirstChild("Background") :: ImageLabel?
+		if picture then
+			picture.Visible = not through
 		end
 	end
 	-- The old music, while the user sees the menu. It fades in and out, also after the menu is closed
@@ -1440,6 +1543,33 @@ function Console.New(context: Context): Console
 		end)
 		context.focus(shade)
 	end
+	-- What went wrong, until it is closed. code: the app's own number for it
+	local function fail(title: string, message: string, code: number)
+		local top = screens[#screens].over
+		if top and top.Name == "Error" then
+			back(true) -- only the last one
+		end
+		cover("Error", function(screen)
+			local box = filled(screen.frame, 0, 225, Console.Size.X, 690, PANEL)
+			box.Name = "Error"
+			local icon = art("error")
+			if icon then
+				image(box, icon, LEFT + 288 - 321 / 2, 345 - 264 / 2, 321, 264)
+			else
+				text(box, "!", 300, LEFT, 195, 576, 300, { TextXAlignment = CENTER, Font = BOLD })
+			end
+			text(box, title, 60, 776, 104, 1044, 64, { Name = "Title" })
+			text(box, `{message}\nError Code: {code}`, 42, 776, 198, 762, 304, {
+				Name = "Message", Font = THIN, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
+			})
+			local ok = button(box, "Ok", 776, 524, 320, 66)
+			ok.BackgroundColor3, ok.Text, ok.TextColor3 = OK, "Ok", DARK
+			pressable(ok, 0, function()
+				back()
+			end)
+			return box
+		end)
+	end
 	-- The menu that comes in from the right. words: if there is nothing to pick
 	local function sideBar(entries: { Hint }, words: string)
 		cover("Settings", function(screen)
@@ -1477,7 +1607,7 @@ function Console.New(context: Context): Console
 			-- Many games don't let anything send players to someone else's game
 			local link = `https://www.roblox.com/games/{place}`
 			local copied = setclipboard ~= nil and pcall(setclipboard, link)
-			context.toast(`Roblox didn't allow it: {why}\n{if copied then "The link to the game is copied, open it in a browser." else link}`, "Error", 0)
+			fail("Unable to Join", `{why}\n{if copied then "The link to the game is copied, open it in a browser." else link}`, 112)
 		end)
 	end
 	-- How many like it: green, then red. Grey without any votes
@@ -1592,7 +1722,7 @@ function Console.New(context: Context): Console
 			local ok, done = pcall(Avatar.SetFavorite, place, not favorite)
 			asking = false
 			if not ok then
-				context.toast(`Couldn't change your favorites: {done}`, "Error")
+				fail("Cannot Favorite Game", tostring(done), 301)
 			elseif done then
 				context.toast(if favorite then "Removed from your favorites." else "Added to your favorites.", "Success")
 				if place == current then
@@ -1684,12 +1814,12 @@ function Console.New(context: Context): Console
 			end
 			local function rate()
 				if universe ~= game.GameId then
-					context.toast("Roblox only lets you rate the game you are in. Join this one, then press it there.")
+					fail("Cannot Vote", "You must play this game before voting.", 202)
 					return
 				end
 				local ok, done = pcall(Games.Rate)
 				if not ok then
-					context.toast(`Couldn't rate it: {done}`, "Error")
+					fail(WRONG, `Couldn't rate it: {done}`, 0)
 				elseif done then
 					context.toast("Roblox has your rating.", "Success")
 					if words.Parent then
@@ -1894,7 +2024,7 @@ function Console.New(context: Context): Console
 				if ok then
 					openGame(universe, friend.status)
 				else
-					context.toast(tostring(universe), "Error")
+					fail(WRONG, tostring(universe), 0)
 				end
 			end })
 		end
@@ -2230,7 +2360,7 @@ function Console.New(context: Context): Console
 						return worn
 					end)
 					if not ok then
-						context.toast(`Couldn't put it on: {done}`, "Error")
+						fail("Unable to Select", tostring(done), 601)
 					elseif done then
 						context.toast("Saved. Most games show it when you respawn or join again.", "Success")
 					end
@@ -2331,7 +2461,7 @@ function Console.New(context: Context): Console
 					if ok then
 						new:Destroy()
 					elseif this == drawn then
-						context.toast(`Couldn't draw your avatar: {new}`, "Error")
+						fail(WRONG, `Couldn't draw your avatar: {new}`, 0)
 					end
 					return
 				end
@@ -2403,7 +2533,7 @@ function Console.New(context: Context): Console
 			local ok, done = pcall(Avatar.Save, copy, rig)
 			copy:Destroy()
 			if not ok then
-				context.toast(`Couldn't save your avatar: {done}`, "Error")
+				fail(WRONG, `Couldn't save your avatar: {done}`, 0)
 			elseif done then
 				changed = false
 				saveButton.Visible = false
@@ -2523,7 +2653,7 @@ function Console.New(context: Context): Console
 						elseif outfits then
 							local ok, new = pcall(Avatar.Outfit, item.id)
 							if not ok then
-								context.toast(`Couldn't load that outfit: {new}`, "Error")
+								fail("Unable to Select", tostring(new), 601)
 								return
 							elseif page.Parent == nil then
 								return
@@ -2708,7 +2838,7 @@ function Console.New(context: Context): Console
 			end
 			local ok, done = pcall(Avatar.SaveOutfit, description, rig)
 			if not ok then
-				context.toast(`Couldn't save the outfit: {done}`, "Error")
+				fail(WRONG, `Couldn't save the outfit: {done}`, 0)
 			elseif done then
 				context.toast("Saved as an outfit.", "Success")
 			end
@@ -2820,12 +2950,27 @@ function Console.New(context: Context): Console
 				new.BackgroundTransparency = if on then 0.5 else 0.75
 			end)
 		end
-		if Scenery.Has("City") then
-			switch("Moving background", "", context.moving, function(on)
-				context.setMoving(on)
-				paintWorld()
-			end)
+		local behind, state = box("Background")
+		local whole = button(behind, "Background", 0, 0, 394, 612)
+		whole.BackgroundTransparency = 1
+		state.Name, state.TextSize = "State", 72
+		local about = text(behind, "", 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
+		local function sayBackground()
+			local now = BACKGROUNDS[backgroundOf()]
+			state.Text, about.Text = now.name, now.about
 		end
+		sayBackground()
+		pressable(whole, 0, function() -- the next one that is there
+			local index = backgroundOf()
+			repeat
+				index = index % #BACKGROUNDS + 1
+			until BACKGROUNDS[index].there()
+			context.setBackground(BACKGROUNDS[index].name)
+			paintWorld()
+			sayBackground()
+		end, function(on)
+			behind.BackgroundTransparency = if on then 0.5 else 0.75
+		end)
 		local function volume(name: string, get: () -> number, set: (percent: number) -> ())
 			local new, amount = box(name)
 			slider(new, name, 40, 330, 314, 0, 100, 5, get, set, function(percent)
@@ -4384,7 +4529,7 @@ local WIDE_IN_VR = 1000 -- pixels of Board.Pixels
 local NAVY, HOT = Color3.fromRGB(8, 28, 43), Color3.fromRGB(78, 84, 96)
 local WHITE, MUTED, BLUE = Color3.new(1, 1, 1), Color3.fromRGB(184, 184, 184), Color3.fromRGB(50, 181, 255)
 local LEVELS: { [string]: Color3 } = {
-	Info = BLUE, Success = Color3.fromRGB(2, 183, 87), Warn = Color3.fromRGB(255, 170, 60), Error = Color3.fromRGB(216, 104, 104),
+	Info = BLUE, Success = Color3.fromRGB(2, 183, 87),
 }
 local TOAST = 4 -- seconds
 local SMALL = 0.9 -- its size when it starts to open
@@ -4463,7 +4608,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local root = Instance.new("Frame")
 	root.Name, root.Size, root.BackgroundTransparency, root.Parent = "Root", UDim2.fromScale(1, 1), 1, gui
 	local frame = button("Window", root) -- a button, so that a click on it doesn't reach the game
-	frame.Visible, frame.BackgroundColor3 = false, NAVY
+	frame.Visible, frame.BackgroundTransparency = false, 1 -- the pages have a background, or let the game through
 	frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
 	local close = button("Close", frame) -- for the mouse and the laser; the old menu had none
 	close.Text, close.TextSize, close.TextColor3, close.BackgroundColor3, close.BackgroundTransparency = "×", 32, MUTED, HOT, 1
@@ -4589,15 +4734,13 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	toasts.ZIndex, toasts.Parent = 30, frame
 	local rows = Instance.new("UIListLayout")
 	rows.Padding, rows.VerticalAlignment, rows.Parent = UDim.new(0, 8), Enum.VerticalAlignment.Bottom, toasts
-	-- seconds: 0 stays until it is pressed, or B on a gamepad
-	local function toast(message: string, level: string?, seconds: number?)
+	local function toast(message: string, level: string?)
 		if destroyed then
 			return
 		end
-		ui.Sound(if level == "Warn" then "Error" elseif level == nil or level == "Info" then "Message" else level)
+		ui.Sound(if level == nil or level == "Info" then "Message" else level)
 		local one = button("Toast", toasts)
 		one.Size, one.AutomaticSize, one.BackgroundColor3 = UDim2.fromScale(1, 0), Enum.AutomaticSize.Y, NAVY
-		one:SetAttribute("Stays", seconds == 0)
 		local edge, space = Instance.new("UIStroke"), Instance.new("UIPadding")
 		edge.Color, edge.Thickness, edge.ApplyStrokeMode, edge.Parent = LEVELS[level or "Info"] or BLUE, 2, Enum.ApplyStrokeMode.Border, one
 		space.PaddingTop, space.PaddingBottom, space.PaddingLeft, space.PaddingRight = UDim.new(0, 10), UDim.new(0, 10), UDim.new(0, 14), UDim.new(0, 14)
@@ -4609,19 +4752,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		one.Activated:Connect(function()
 			one:Destroy()
 		end)
-		if seconds ~= 0 then
-			task.delay(seconds or TOAST, one.Destroy, one)
-		end
-	end
-	local function clearToasts(): boolean -- those that stay
-		local any = false
-		for _, one in toasts:GetChildren() do
-			if one:GetAttribute("Stays") then
-				one:Destroy()
-				any = true
-			end
-		end
-		return any
+		task.delay(TOAST, one.Destroy, one)
 	end
 
 	-- --- opening ---
@@ -4775,7 +4906,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		elseif key == Enum.KeyCode.ButtonA then
 			pad.Press()
 		elseif key == Enum.KeyCode.ButtonB then
-			if not clearToasts() and not ui.Back() then
+			if not ui.Back() then
 				setOpen(false)
 			end
 		elseif key == Enum.KeyCode.ButtonX or key == Enum.KeyCode.ButtonY then
@@ -5074,7 +5205,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.3.0"
+Menu.Version = "2.4.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -5112,11 +5243,11 @@ function Menu.Start(quietly: boolean?): Window.Window
 	local window = Window.New(saved, save, function(app)
 		local context: any = table.clone(app :: any)
 		context.visited = saved.visited
-		context.moving = function()
-			return not saved.still
+		context.background = function()
+			return saved.background
 		end
-		context.setMoving = function(on: boolean)
-			saved.still = not on
+		context.setBackground = function(name: string)
+			saved.background = name
 			save()
 		end
 		context.auto = function(): boolean?

@@ -1,6 +1,6 @@
 --!strict
 -- The moving worlds behind Roblox's old main menu, and the room of its avatar editor, for Console.luau.
--- They belong to Roblox and aren't part of this library: it shows them if they are in Files.Folder.
+-- They belong to Roblox and aren't part of this menu: it shows them if they are in Files.Folder.
 -- What moves in a world, and the camera's ways through it, are attributes in its file.
 local RunService = game:GetService("RunService")
 
@@ -213,6 +213,64 @@ function Scenery.World(shown: () -> boolean, still: () -> boolean): World
 			if connection then
 				connection:Disconnect()
 			end
+			whole:Destroy()
+		end,
+	}
+end
+
+-- The same worlds as a recording that is blurred already: Roblox can't blur a ViewportFrame. (Its UIBlur could, but
+-- only works in Studio yet.) blur-1.jpg and so on have small pictures in rows, RATE for each second, and it fades from
+-- each one to the next.
+local ACROSS, DOWN, RATE = 4, 7, 10
+local SMALL = Vector2.new(256, 144)
+local PICTURES = #WORLDS * STAY * RATE
+function Scenery.Film(shown: () -> boolean, still: () -> boolean): World
+	local whole = Instance.new("Frame")
+	whole.Name, whole.Size, whole.BackgroundTransparency = "Film", UDim2.fromScale(1, 1), 1
+	local function layer(name: string, z: number): ImageLabel
+		local label = Instance.new("ImageLabel")
+		label.Name, label.Size, label.ZIndex = name, UDim2.fromScale(1, 1), z
+		label.BackgroundTransparency, label.BorderSizePixel, label.ScaleType = 1, 0, Enum.ScaleType.Crop
+		label.ImageRectSize = SMALL - Vector2.new(2, 2) -- without the edge, where the one next to it shines through
+		label.Parent = whole
+		return label
+	end
+	-- Coming is behind the others: Roblox only loads what it draws, and the next file has to be there in time
+	local coming, below, above = layer("Coming", 1), layer("Below", 2), layer("Above", 3)
+	local black = Instance.new("Frame")
+	black.Name, black.Size, black.ZIndex = "Black", UDim2.fromScale(1, 1), 4
+	black.BackgroundColor3, black.BorderSizePixel = NIGHT, 0
+	black.Parent = whole
+	local files: { [number]: string } = {}
+	local function put(label: ImageLabel, picture: number)
+		local index = picture % PICTURES
+		local file = index // (ACROSS * DOWN) + 1
+		files[file] = files[file] or Files.Asset(`blur-{file}.jpg`) or ""
+		label.Image = files[file]
+		label.ImageRectOffset = Vector2.new(index % ACROSS, index // ACROSS % DOWN) * SMALL + Vector2.one
+	end
+	local at, light = 0, 0 -- seconds; 0 to 1: how far it came out of the night
+	local function draw()
+		local picture = at * RATE // 1
+		put(below, picture)
+		put(above, picture + 1)
+		put(coming, picture + ACROSS * DOWN)
+		above.ImageTransparency = 1 - (at * RATE - picture)
+		black.BackgroundTransparency = if still() then 1 else light * light * (3 - 2 * light)
+	end
+	draw()
+	local connection = RunService.RenderStepped:Connect(function(seconds)
+		if shown() and whole.Visible and not still() and (light > 0 or below.IsLoaded) then
+			at += seconds
+			light = math.min(1, light + seconds / FIRST)
+			draw()
+		end
+	end)
+	return {
+		Frame = whole,
+		Destroy = function()
+			connection:Disconnect()
+			whole:Destroy()
 		end,
 	}
 end

@@ -118,7 +118,7 @@ local function newInstance(class)
 			if key == "real" or key == "children" or key == "fake" then return state[key] end
 			if state.fake[key] ~= nil then return state.fake[key] end -- set by a test
 			if key == "Position" and class == "Part" then return state.real.CFrame.Position end
-			if key == "IsLoaded" then return loudness[state.real.SoundId] ~= nil end -- a sound
+			if key == "IsLoaded" and class == "Sound" then return loudness[state.real.SoundId] ~= nil end -- a sound
 			if key == "PlaybackLoudness" then return loudness[state.real.SoundId] * (if loudness.countsVolume then state.real.Volume else 1) end
 			if key == "TextBounds" then return roblox.Vector2.new(#state.real.Text * 8, 16) end
 			if key == "AbsoluteCanvasSize" or key == "AbsoluteWindowSize" then return roblox.Vector2.new(200, 300) end
