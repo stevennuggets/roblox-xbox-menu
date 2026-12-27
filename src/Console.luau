@@ -8,6 +8,7 @@ local TextService = game:GetService("TextService")
 local UserInputService = game:GetService("UserInputService")
 
 local Avatar = require("./Avatar")
+local Classic = require("./Classic")
 local Files = require("./Files")
 local Games = require("./Games")
 local Hush = require("./Hush")
@@ -44,6 +45,8 @@ export type Context = App & {
 	setSounds: (percent: number) -> (),
 	mute: () -> boolean, -- the game, while the menu is open
 	setMute: (on: boolean) -> (),
+	classic: () -> string?, -- one of Classic.Modes. nil: this executor can't
+	setClassic: (mode: string) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -105,6 +108,7 @@ local BACKGROUNDS: { { name: string, about: string, there: () -> boolean } } = {
 		return true
 	end },
 }
+local CLASSIC = { "The game keeps the UI of today", "The old top bar, settings and leaderboard", "The same as on the TV: larger, without the bar" } -- about Classic.Modes
 local SHADE = 0.25 -- how much of the game comes through
 
 -- The app's sounds, by what the panel calls them
@@ -2020,26 +2024,31 @@ function Console.New(context: Context): Console
 				new.BackgroundTransparency = if on then 0.5 else 0.75
 			end)
 		end
-		local behind, state = box("Background")
-		local whole = button(behind, "Background", 0, 0, 394, 612)
-		whole.BackgroundTransparency = 1
-		state.Name, state.TextSize = "State", 72
-		local about = text(behind, "", 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
-		local function sayBackground()
-			local now = BACKGROUNDS[backgroundOf()]
-			state.Text, about.Text = now.name, now.about
+		-- Each press takes the next one. say: which it is, and more about it
+		local function choice(name: string, say: () -> (string, string), after: () -> ())
+			local new, state = box(name)
+			local whole = button(new, name, 0, 0, 394, 612)
+			whole.BackgroundTransparency = 1
+			state.Name, state.TextSize = "State", 72
+			local about = text(new, "", 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
+			state.Text, about.Text = say()
+			pressable(whole, 0, function()
+				after()
+				state.Text, about.Text = say()
+			end, function(on)
+				new.BackgroundTransparency = if on then 0.5 else 0.75
+			end)
 		end
-		sayBackground()
-		pressable(whole, 0, function() -- the next one that is there
+		choice("Background", function()
+			local now = BACKGROUNDS[backgroundOf()]
+			return now.name, now.about
+		end, function() -- the next one that is there
 			local index = backgroundOf()
 			repeat
 				index = index % #BACKGROUNDS + 1
 			until BACKGROUNDS[index].there()
 			context.setBackground(BACKGROUNDS[index].name)
 			paintWorld()
-			sayBackground()
-		end, function(on)
-			behind.BackgroundTransparency = if on then 0.5 else 0.75
 		end)
 		local function volume(name: string, get: () -> number, set: (percent: number) -> ())
 			local new, amount = box(name)
@@ -2054,6 +2063,17 @@ function Console.New(context: Context): Console
 			volume("Sounds", context.sounds, context.setSounds)
 		end
 		switch("Mute game", "Only the menu makes sounds while it is open", context.mute, context.setMute)
+		if context.classic() then
+			local function modeOf(): number
+				return table.find(Classic.Modes, context.classic() or "") or 1
+			end
+			choice("Old Roblox UI", function()
+				local index = modeOf()
+				return Classic.Modes[index], CLASSIC[index]
+			end, function()
+				context.setClassic(Classic.Modes[modeOf() % #Classic.Modes + 1])
+			end)
+		end
 		if context.auto() ~= nil then
 			switch("Autoload", "Also runs in the next game, when you go there from this one", function()
 				return context.auto() == true

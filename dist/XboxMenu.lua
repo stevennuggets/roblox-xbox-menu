@@ -16,6 +16,7 @@ type Saved = {
 	music: number, -- how loud, in percent
 	sounds: number,
 	mute: boolean, -- the game makes no sound while the menu is open
+	classic: string, -- Roblox's old UI in the game: one of Classic.Modes
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	board: { number }?, -- in VR, see Board.luau
@@ -67,7 +68,7 @@ function Files.Load(): Saved
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}
@@ -1068,6 +1069,2254 @@ end
 return Hush
 end)()
 
+local Kit = (function()
+-- What the parts of Roblox's old in-game UI share: objects, pictures, buttons and keys.
+local ContextActionService: any = game:GetService("ContextActionService")
+local GuiService: any = game:GetService("GuiService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+
+local Kit = {}
+
+Kit.Bold = Enum.Font.SourceSansBold
+Kit.White = Color3.new(1, 1, 1)
+local PRIORITY = 1e6 -- before Roblox's own keys
+
+-- Without a background, and with white text, unless props say otherwise
+function Kit.New(class: string, parent: Instance?, props: { [string]: any }): any
+	local object: any = (Instance :: any).new(class)
+	if object:IsA("GuiObject") then
+		object.BackgroundTransparency, object.BorderSizePixel = 1, 0
+	end
+	if object:IsA("GuiButton") then
+		object.AutoButtonColor = false
+	end
+	if object:IsA("TextLabel") or object:IsA("TextButton") then
+		object.Text, object.Font, object.TextSize, object.TextColor3 = "", Enum.Font.SourceSans, 24, Kit.White
+	end
+	for key, value in props do
+		object[key] = value
+	end
+	object.Parent = parent
+	return object
+end
+-- Roblox still has nearly all of the old pictures. For the few that it changed, the user's own copy comes first
+function Kit.Picture(path: string): string
+	return Files.Asset(`ui/{path}`) or `rbxasset://textures/ui/{path}`
+end
+function Kit.Tween(object: Instance, seconds: number, style: Enum.EasingStyle, direction: Enum.EasingDirection, goal: { [string]: any }): Tween
+	local tween = TweenService:Create(object, TweenInfo.new(if GuiService.ReducedMotionEnabled then 0 else seconds, style, direction), goal)
+	tween:Play()
+	return tween
+end
+
+-- The gamepad's focus. Roblox moves it by itself
+function Kit.Select(object: GuiObject?)
+	GuiService.SelectedCoreObject = object
+end
+function Kit.Selected(): GuiObject?
+	return GuiService.SelectedCoreObject
+end
+function Kit.Trap(object: any) -- it doesn't leave that
+	object.SelectionGroup = true
+	for _, side in { "Up", "Down", "Left", "Right" } do
+		object[`SelectionBehavior{side}`] = Enum.SelectionBehavior.Stop
+	end
+end
+local unseen: any = nil -- instead of Roblox's frame around the focus
+function Kit.Plain(object: any)
+	unseen = unseen or Kit.New("Frame", nil, {})
+	object.SelectionImageObject = unseen
+end
+
+function Kit.Button(parent: Instance, name: string, text: string, size: UDim2, position: UDim2, big: boolean, run: () -> ()): any
+	local new = Kit.New("ImageButton", parent, {
+		Name = name, Size = size, Position = position,
+		Image = Kit.Picture("Settings/MenuBarAssets/MenuButton.png"), ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(8, 6, 46, 44),
+	})
+	Kit.Plain(new)
+	Kit.New("TextLabel", new, {
+		Name = "Label", Text = text, Size = UDim2.new(1, 0, 1, -8), Font = Kit.Bold, TextSize = if big then 36 else 24, TextWrapped = true,
+	})
+	local function lit(on: boolean)
+		new.Image = Kit.Picture(`Settings/MenuBarAssets/MenuButton{if on then "Selected" else ""}.png`)
+	end
+	for _, on in { new.MouseEnter, new.SelectionGained } do
+		on:Connect(function()
+			lit(true)
+		end)
+	end
+	for _, off in { new.MouseLeave, new.SelectionLost } do
+		off:Connect(function()
+			lit(false)
+		end)
+	end
+	new.Activated:Connect(run)
+	return new
+end
+
+-- run says whether it takes the key. What it leaves goes on to Roblox and the game
+function Kit.Bind(name: string, level: number, keys: { EnumItem }, run: (began: boolean, input: InputObject) -> boolean)
+	ContextActionService:BindCoreActionAtPriority(`OldUi{name}`, function(_, state: Enum.UserInputState, input: InputObject)
+		local typing = UserInputService:GetFocusedTextBox() ~= nil
+		local taken = not typing and state ~= Enum.UserInputState.Cancel and run(state == Enum.UserInputState.Begin, input)
+		return if taken then Enum.ContextActionResult.Sink else Enum.ContextActionResult.Pass
+	end, false, PRIORITY + level, table.unpack(keys))
+end
+function Kit.Unbind(name: string)
+	pcall(function()
+		ContextActionService:UnbindCoreAction(`OldUi{name}`)
+	end)
+end
+
+return Kit
+end)()
+
+local Chat = (function()
+-- The chat and its bubbles with the look of 2016, when it got tabs. It is Roblox's own chat of today with other fonts, colors and sizes: a script can't read or
+-- send what is in its tabs "Global" and "Friends", and Roblox still filters all of it.
+local CoreGui = game:GetService("CoreGui")
+local GuiService = game:GetService("GuiService")
+local TextChatService: any = game:GetService("TextChatService")
+
+local Chat = {}
+
+local TAB, MARGIN, INNER = 34, 7, 5 -- height of the tabs, and what is around the box one types in and its text
+local BOX = 18 + 2 * INNER -- height of that one
+local BAR = BOX + 2 * MARGIN
+local SEE = 0.6 -- how transparent it all is
+local BLACK, WHITE = Color3.new(), Color3.new(1, 1, 1)
+local PLAIN, BOLD = Font.fromEnum(Enum.Font.SourceSans), Font.fromEnum(Enum.Font.SourceSansBold)
+local CONFIGS = {
+	ChatWindowConfiguration = {
+		BackgroundColor3 = BLACK, BackgroundTransparency = SEE, FontFace = BOLD, TextSize = 18, TextColor3 = WHITE, TextStrokeColor3 = BLACK, TextStrokeTransparency = 0.75,
+	},
+	ChatInputBarConfiguration = {
+		BackgroundColor3 = WHITE, BackgroundTransparency = SEE, FontFace = BOLD, TextSize = 18, TextColor3 = BLACK, PlaceholderColor3 = BLACK, TextStrokeTransparency = 1,
+	},
+	ChannelTabsConfiguration = {
+		BackgroundTransparency = SEE, FontFace = PLAIN, TextSize = 18, TextColor3 = WHITE, SelectedTabTextColor3 = WHITE, TextStrokeColor3 = BLACK, TextStrokeTransparency = 0.75,
+	},
+	BubbleChatConfiguration = {
+		BackgroundColor3 = WHITE, BackgroundTransparency = 0, FontFace = PLAIN, TextSize = 24, TextColor3 = Color3.fromRGB(27, 42, 53), BubblesSpacing = 14, TailVisible = true,
+		MinimizeDistance = 65, MaxDistance = 100,
+	},
+} :: { [string]: { [string]: any } }
+local BUBBLES = { -- the same for what is in the bubbles
+	["ChatBubbleFrame/UICorner"] = { CornerRadius = UDim.new(0, 4) },
+	["ChatBubbleFrame/Padding"] = { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5) },
+	Caret = { Size = UDim2.fromOffset(30, 14) },
+} :: { [string]: { [string]: any } }
+local FIT = UDim2.fromOffset(-10, -6) -- Roblox makes a bubble 31 wider and 16 higher than its text: that leaves the old space around it
+-- By the names of Roblox's objects, some with that of what they are in. Between the parts one sees the game
+local LOOKS = {
+	["appLayout/layout"] = { Padding = UDim.new(0, 2) },
+	channelBar = { Size = UDim2.new(1, 0, 0, TAB - 2) },
+	["HorizontalBar/Background"] = { Size = UDim2.new() }, -- each tab has its own
+	TopCorner = { Visible = false }, BottomBorder = { Visible = false }, Divider = { Visible = false },
+	topBorder = { Visible = false }, topPadding = { Visible = false }, bottomBorder = { Visible = false },
+	Highlight = { BackgroundColor3 = Color3.fromRGB(0, 162, 255), Position = UDim2.new(0, 2, 1, -4), Size = UDim2.new(1, -4, 0, 4) },
+	contentFrame = { Position = UDim2.fromOffset(0, 3), Size = UDim2.new(1, 0, 1, -6) },
+	DotMenu = { Visible = false },
+	["chatInputRow/UIPadding"] = { PaddingLeft = UDim.new(0, MARGIN), PaddingRight = UDim.new(0, MARGIN), PaddingBottom = UDim.new(0, MARGIN) },
+	["chatInputBar/UIPadding"] = { PaddingTop = UDim.new(0, MARGIN), PaddingBottom = UDim.new() },
+	-- "Friends": a list with a search box, and the private chats
+	FriendsChatHeaderWindow = { Size = UDim2.fromScale(1, 1) },
+	["friendsChatInput/padding"] = { PaddingLeft = UDim.new(0, MARGIN), PaddingRight = UDim.new(0, MARGIN), PaddingTop = UDim.new(0, MARGIN), PaddingBottom = UDim.new(0, MARGIN) },
+	["InputGroup/Padding"] = { PaddingRight = UDim.new() },
+	SearchContainer = { Size = UDim2.new(1, 0, 0, BAR) }, ListArea = { Size = UDim2.new(1, 0, 1, -BAR) },
+	SearchField = { BackgroundColor3 = WHITE, Position = UDim2.new(), Size = UDim2.new(1, 0, 0, BOX) },
+	["SearchField/Stroke"] = { Enabled = false }, SearchIcon = { TextColor3 = BLACK },
+	FriendsChatConversationListSearchBox = { TextColor3 = BLACK, PlaceholderColor3 = BLACK, TextSize = 18 },
+	InputGroup = { BackgroundColor3 = WHITE }, ["InputGroup/SizeConstraint"] = { MinSize = Vector2.new(0, BOX) },
+} :: { [string]: { [string]: any } }
+local INSIDE = { PaddingLeft = UDim.new(0, INNER), PaddingRight = UDim.new(0, INNER), PaddingTop = UDim.new(0, INNER), PaddingBottom = UDim.new(0, INNER) }
+LOOKS["TextContainer/Padding"] = INSIDE
+LOOKS["TextContainer/UIPadding"] = table.clone(INSIDE)
+LOOKS["TextContainer/UIPadding"].PaddingLeft = UDim.new() -- this one has a gap there already
+
+type Kept = { was: any, mine: any, plain: boolean, busy: boolean, put: () -> (), connection: RBXScriptConnection? } -- plain: it was never set
+type Chat = { Update: () -> (), Destroy: () -> () }
+
+-- The old "[Name]:" in what Roblox writes in front of a message
+function Chat.Bracket(text: string): string
+	return (string.gsub(text, '(<font color="#%x+">)([^<%[]+):(</font>)', "%1[%2]:%3", 1))
+end
+
+-- top: where the screen begins below our own bar
+function Chat.Start(top: number): Chat
+	local kept: { [any]: { [string]: Kept } } = {}
+	local watching: { RBXScriptConnection } = {}
+	local current: any = nil
+	local square: Instance? = nil
+
+	-- Holds a property at what make says, also when Roblox sets it again
+	local function keep(object: any, key: string, make: (any) -> any)
+		local props = kept[object] or {}
+		kept[object] = props
+		if props[key] then
+			return
+		end
+		local one = { was = object[key], mine = nil, plain = not object:IsPropertyModified(key), busy = false, put = function() end, connection = nil } :: Kept
+		props[key] = one
+		one.put = function()
+			one.busy = true
+			object[key] = make(one.was)
+			one.mine = object[key]
+			one.busy = false
+		end
+		one.connection = object:GetPropertyChangedSignal(key):Connect(function()
+			if not one.busy and object[key] ~= one.mine then
+				one.was, one.plain = object[key], false
+				one.put()
+			end
+		end)
+		one.put()
+	end
+	local function look(object: any, looks: { [string]: any })
+		for key, value in looks do
+			keep(object, key, function()
+				return value
+			end)
+		end
+	end
+	local function restore(object: any)
+		for key, one in kept[object] or {} do
+			if one.connection then
+				one.connection:Disconnect()
+			end
+			if one.plain then
+				object:ResetPropertyToDefault(key)
+			else
+				object[key] = one.was
+			end
+		end
+		kept[object] = nil
+	end
+	-- The open tab is grey and bold. All of them fade with the background that Roblox has for them
+	local function isOpen(tab: any): boolean
+		return tab:FindFirstChild("Highlight") ~= nil
+	end
+	local function paint()
+		for object in kept do
+			if object.Name == "ChannelTab" or object.Parent and object.Parent.Name == "ChannelTab" then
+				for _, one in kept[object] do
+					one.put()
+				end
+			end
+		end
+	end
+	local function dressTab(tab: any)
+		local behind = tab:FindFirstAncestor("HorizontalBar"):FindFirstChild("Background")
+		look(tab, { AutoButtonColor = false, Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 0, TAB - 2) })
+		keep(tab, "BackgroundColor3", function()
+			return if isOpen(tab) then Color3.fromRGB(94, 101, 115) else BLACK
+		end)
+		keep(tab, "BackgroundTransparency", function()
+			local now = behind.BackgroundTransparency
+			return if isOpen(tab) then math.clamp((now - SEE) / (1 - SEE), 0, 1) else now
+		end)
+	end
+	-- The search box has to fade with the window it is in
+	local function fade(object: any, key: string, make: (number) -> number)
+		local window = object:FindFirstAncestor("chatWindow")
+		keep(object, key, function()
+			return make(window.BackgroundTransparency)
+		end)
+		table.insert(watching, (window:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function()
+			if kept[object] then
+				kept[object][key].put()
+			end
+		end)))
+	end
+	local function dress(object: any)
+		local parent = object.Parent
+		if not parent then
+			return -- gone before we heard of it
+		end
+		for _, name in { object.Name, `{parent.Name}/{object.Name}` } do
+			if LOOKS[name] then
+				look(object, LOOKS[name])
+			end
+		end
+		local row = object:FindFirstAncestor("chatInputRow")
+		if object.Name == "ChannelTab" then
+			dressTab(object)
+		elseif object.Name == "Highlight" then
+			paint()
+		elseif object.Name == "Background" and parent.Name == "HorizontalBar" then
+			table.insert(watching, (object:GetPropertyChangedSignal("BackgroundTransparency"):Connect(paint)))
+		elseif object.Name == "InputGroup" then
+			keep(object, "BackgroundTransparency", function(now)
+				return math.max(now, SEE)
+			end)
+		elseif row and object.Name == "TextBoxContainer" then
+			keep(object, "Size", function(now)
+				return now + UDim2.fromOffset(5, 0) -- the text begins 10 into the box: 5 is the old gap
+			end)
+		elseif object.Name == "SendButtonContainer" then
+			look(object, { Visible = false }) -- Enter sends
+		elseif object.Name == "TextContainer" and object:FindFirstAncestor("friendsChatInput") then
+			look(object, { Size = UDim2.fromScale(1, 0) }) -- that button had its place
+		elseif object.Name == "chatWindow" then
+			keep(object, "Size", function(now) -- the friends have no bar below: as high as the others with theirs
+				return if now.Y.Offset > 0 then UDim2.new(1, 0, 1, BAR + 2) else now
+			end)
+		elseif object.Name == "SearchField" then
+			local corner = Instance.new("UICorner") -- its round one is from a style sheet
+			corner.CornerRadius = UDim.new()
+			corner.Parent = object
+			square = corner
+			fade(object, "BackgroundTransparency", function(now)
+				return math.max(now, SEE)
+			end)
+		elseif object.Name == "SearchIcon" or object.Name == "FriendsChatConversationListSearchBox" then
+			fade(object, "TextTransparency", function(now)
+				return math.max((now - SEE) / (1 - SEE), 0.5)
+			end)
+		elseif row and row:FindFirstChildWhichIsA("TextBox", true) and object.Name == "presetFlyOutWrapper" then
+			look(object, { Visible = false }) -- who can't type only has these
+		elseif row and row:FindFirstChildWhichIsA("TextBox", true) and object.Name == "fillArea" then
+			look(object, { Size = UDim2.fromScale(1, 0) })
+		end
+		if object:IsA("UICorner") and not string.find(parent.Name, "Dot$") then
+			look(object, { CornerRadius = UDim.new() })
+		elseif object:IsA("UISizeConstraint") and string.lower(object.Name) == "uisizeconstraint" then
+			look(object, { MaxSize = Vector2.new(math.huge, math.huge) })
+		elseif object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
+			local typed = object:FindFirstAncestor("InputGroup") ~= nil
+			if not string.find(object.FontFace.Family, "Icons") then
+				keep(object, "FontFace", function()
+					return if parent.Name == "ChannelTab" and not isOpen(parent) then PLAIN else BOLD
+				end)
+			end
+			if typed then
+				look(object, { TextColor3 = BLACK })
+			end
+			if object:IsA("TextBox") and typed then
+				look(object, { PlaceholderColor3 = BLACK })
+				keep(object, "TextTransparency", function(now)
+					return math.max(now, 0.5)
+				end)
+			elseif object:FindFirstAncestor("TextMessage") then
+				keep(object, "Text", Chat.Bracket)
+			end
+		end
+	end
+	local function dressBubble(object: any)
+		local parent = object.Parent
+		if not parent then
+			return
+		end
+		look(object, BUBBLES[object.Name] or BUBBLES[`{parent.Name}/{object.Name}`] or {})
+		if parent.Name == "BubbleChatList" and object:IsA("Frame") then
+			keep(object, "Size", function(now)
+				return now + FIT
+			end)
+		end
+	end
+	local function watch(root: any, run: (any) -> ())
+		for _, object in root:GetDescendants() do
+			run(object)
+		end
+		table.insert(watching, (root.DescendantAdded:Connect(run)))
+		table.insert(watching, (root.DescendantRemoving:Connect(function(object)
+			restore(object)
+			if object.Name == "Highlight" then
+				task.defer(paint) -- once it is gone
+			end
+		end)))
+	end
+	local function leave()
+		for _, connection in watching do
+			connection:Disconnect()
+		end
+		table.clear(watching)
+		if square then
+			square:Destroy()
+		end
+		for object in table.clone(kept) do
+			restore(object)
+		end
+	end
+
+	return {
+		Update = function() -- Roblox makes it late, and can make a new one
+			local gui: any = CoreGui:FindFirstChild("ExperienceChat")
+			local app = gui and gui:FindFirstChild("appLayout")
+			if app == current then
+				return
+			end
+			leave()
+			current = app
+			if not app then
+				return
+			end
+			for class, looks in CONFIGS do
+				local config = TextChatService:FindFirstChildOfClass(class)
+				if config then
+					look(config, looks)
+				end
+			end
+			keep(app, "Position", function()
+				return UDim2.fromOffset(0, top - GuiService:GetGuiInset().Y)
+			end)
+			keep(app, "Size", function() -- a phone, a tablet, a computer
+				local wide = gui.AbsoluteSize.X
+				local size = if wide <= 640 then Vector2.new(0.5, 0.5) elseif wide <= 1024 then Vector2.new(0.4, 0.3) else Vector2.new(0.3, 0.25)
+				return UDim2.new(size.X, 0, size.Y, -2)
+			end)
+			watch(app, dress)
+			local bubbles = gui:FindFirstChild("bubbleChat")
+			if bubbles then
+				watch(bubbles, dressBubble)
+			end
+		end,
+		Destroy = leave,
+	}
+end
+
+return Chat
+end)()
+
+local Leaderboard = (function()
+-- The old list of the players with their scores: at the right on a PC, in the middle on the Xbox.
+local Players = game:GetService("Players")
+local StarterGui: any = game:GetService("StarterGui")
+local Teams = game:GetService("Teams")
+local UserInputService = game:GetService("UserInputService")
+
+
+local Leaderboard = {}
+
+local DARK = Color3.fromRGB(31, 31, 31)
+local TEXT, STROKE = Color3.new(1, 1, 243 / 255), Color3.fromRGB(34, 34, 34)
+local CHOSEN = Color3.new(0, 1, 1)
+local MOST = 4 -- scores
+local ADMINS = 1200769 -- Roblox's group for its staff
+
+type Stat = { name: string, primary: boolean, priority: number, order: number }
+type Entry = { player: Player, values: { [string]: any } }
+type Group = { team: Team?, entries: { Entry }, sums: { [string]: number } }
+type Board = { stats: { string }, groups: { Group } }
+
+local function valueOf(object: any): any
+	if object:IsA("StringValue") or object:IsA("IntValue") or object:IsA("NumberValue") then
+		local value = object.Value
+		return if value == value then value else nil -- NaN can't be sorted
+	elseif object:IsA("BoolValue") then
+		return if object.Value then 1 else 0
+	elseif object:IsA("IntConstrainedValue") or object:IsA("DoubleConstrainedValue") then
+		return object.ConstrainedValue
+	end
+	return nil
+end
+-- "1234567" is "1,234,567". Cut off after 12 characters, where thin ones count half
+function Leaderboard.Format(value: any): string
+	local text = tostring(value)
+	local minus, whole, rest = string.match(text, "^(%-?)(%d+)(%.?%d*)$")
+	if whole then
+		local grouped = string.gsub(string.reverse((string.gsub(string.reverse(whole), "%d%d%d", "%0,"))), "^,", "")
+		text = `{minus}{grouped}{rest}`
+	end
+	local thin = #string.gsub(text, "[^%[iIl%.,']", "")
+	return if #text - thin // 2 <= 12 then text else `{string.sub(text, 1, 9)}...`
+end
+-- Who is here, with which scores, in the order of the list. In teams if the game has some
+function Leaderboard.Read(): Board
+	local found: { [string]: Stat } = {}
+	local stats: { Stat } = {}
+	local entries: { Entry } = {}
+	for _, player in Players:GetPlayers() do
+		local entry = { player = player, values = {} }
+		table.insert(entries, entry)
+		local scores = player:FindFirstChild("leaderstats")
+		for _, object in if scores then scores:GetChildren() else {} do
+			local value = valueOf(object)
+			if value ~= nil then
+				local stat = found[object.Name]
+				if not stat and #stats < MOST then
+					local priority = object:FindFirstChild("Priority")
+					local new: Stat = {
+						name = object.Name, order = #stats, primary = object:FindFirstChild("IsPrimary") ~= nil,
+						priority = if priority and priority:IsA("NumberValue") then priority.Value else 0,
+					}
+					found[object.Name], stat = new, new
+					table.insert(stats, new)
+				end
+				if stat then
+					entry.values[object.Name] = value
+				end
+			end
+		end
+	end
+	table.sort(stats, function(a: Stat, b: Stat): boolean
+		if a.primary ~= b.primary then
+			return a.primary
+		end
+		return if a.priority ~= b.priority then a.priority < b.priority else a.order < b.order
+	end)
+	local first = if stats[1] then stats[1].name else ""
+	table.sort(entries, function(a: Entry, b: Entry): boolean
+		local x: any, y: any = a.values[first], b.values[first]
+		if x == y then
+			return string.upper(a.player.Name) < string.upper(b.player.Name)
+		elseif x == nil or y == nil then
+			return y == nil
+		elseif type(x) ~= type(y) then
+			return type(x) == "number"
+		end
+		return x > y
+	end)
+	local groups: { Group } = {}
+	local of: { [Team]: Group } = {}
+	for _, team in Teams:GetTeams() do
+		of[team] = { team = team, entries = {}, sums = {} }
+		table.insert(groups, of[team])
+	end
+	local neutral: Group = { team = nil, entries = {}, sums = {} }
+	for _, entry in entries do
+		local team = entry.player.Team
+		local group = team and of[team] or neutral
+		table.insert(group.entries, entry)
+		for name, value in entry.values do
+			if type(value) == "number" then
+				group.sums[name] = (group.sums[name] or 0) + value
+			end
+		end
+	end
+	if #neutral.entries > 0 then
+		table.insert(groups, neutral)
+	end
+	local names: { string } = {}
+	for _, stat in stats do
+		table.insert(names, stat.name)
+	end
+	return { stats = names, groups = groups }
+end
+
+local function isPlayer(key: any): boolean
+	return typeof(key) == "Instance" and (key :: any):IsA("Player")
+end
+
+type Row = { frame: any, name: any, back: any, cells: { [string]: any } }
+type List = { Update: (board: Board) -> (), Show: (on: boolean) -> (), Focus: (on: boolean) -> (), Back: () -> boolean, Destroy: () -> () }
+
+-- act: runs what was chosen for a player, once nothing of this has the gamepad any more. report: what "Report Abuse" does
+function Leaderboard.New(root: Frame, xbox: boolean, act: (run: () -> ()) -> (), report: () -> ()): List
+	local WIDE, SCORE = if xbox then 350 else 170, if xbox then 250 else 75
+	local TALL, TEAM = if xbox then 80 else 24, if xbox then 32 else 18
+	local GAP, PAD, SIZE = if xbox then 5 else 2, if xbox then 10 else 0, if xbox then 32 else 14
+	local HEAD = if xbox then TALL + GAP else 0 -- on the Xbox, one's own row stays at the top
+	local BACK, SEEN = if xbox then Color3.fromRGB(60, 60, 60) else DARK, if xbox then 0.25 else 0.5
+	local ICON = if xbox then 64 else 16
+	local POPUP, ENTRY = if xbox then 350 else 150, if xbox then 60 else 24 -- the Xbox had none: this one is ours
+	local me = Players.LocalPlayer :: Player
+
+	local box = Kit.New("Frame", root, { Name = "Leaderboard", Visible = false })
+	Kit.Trap(box)
+	local list = Kit.New("ScrollingFrame", box, {
+		Name = "List", Position = UDim2.fromOffset(0, HEAD), CanvasSize = UDim2.new(), Selectable = false, ScrollBarThickness = 6, ScrollingDirection = Enum.ScrollingDirection.Y,
+		TopImage = Kit.Picture("scroll-top.png"), MidImage = Kit.Picture("scroll-middle.png"), BottomImage = Kit.Picture("scroll-bottom.png"),
+	})
+	local popups = Kit.New("Frame", box, { Name = "Popups", Position = UDim2.fromOffset(-POPUP - GAP, 0), Size = UDim2.new(0, POPUP, 1.5, 0), ClipsDescendants = true })
+	local rows: { [any]: Row } = {} -- by player, team, "Neutral" or "Top"
+	local friends: { [Player]: Enum.FriendStatus } = {}
+	local connections: { RBXScriptConnection } = {}
+	local destroyed = false
+	local focused = false -- the gamepad is in it
+	local chosen: Player? = nil
+	local popup: any = nil
+
+	local function shadow(parent: Instance)
+		if xbox then
+			Kit.New("ImageLabel", parent, {
+				Name = "Shadow", Position = UDim2.fromOffset(-5, 0), Size = UDim2.new(1, 10, 1, 5), ZIndex = -1,
+				Image = Kit.Picture("PlayerList/TileShadowMissingTop.png"), ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(6, 6, 9, 9),
+			})
+		end
+	end
+	local function words(parent: Instance, props: { [string]: any }): any
+		local new = Kit.New("TextLabel", parent, props)
+		new.TextSize, new.TextColor3 = SIZE, TEXT
+		new.TextStrokeColor3, new.TextStrokeTransparency = STROKE, if xbox then 1 else 0.75
+		return new
+	end
+	local function icon(parent: Instance, name: string, x: number): any
+		return Kit.New("ImageLabel", parent, { Name = name, Position = UDim2.new(0.01, x, 0.5, -ICON / 2), Size = UDim2.fromOffset(ICON, ICON) })
+	end
+
+	local function deselect()
+		local was, row = popup, if chosen then rows[chosen] else nil
+		chosen, popup = nil, nil
+		if focused and row then
+			Kit.Select(row.back)
+		end
+		list.ScrollingEnabled = true
+		if was then
+			Kit.Tween(was, 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut, { Position = UDim2.new(1, 1, 0, was.Position.Y.Offset) }).Completed:Once(function()
+				was:Destroy()
+			end)
+		end
+	end
+	local function paint()
+		for key, row in rows do
+			if isPlayer(key) then
+				local color = if key == chosen then CHOSEN else BACK
+				row.back.BackgroundColor3 = color
+				for _, cell in row.cells do
+					cell.BackgroundColor3 = color
+				end
+			end
+		end
+	end
+	-- Roblox asks before it does any of these
+	local function prompt(name: string, player: Player)
+		pcall(function()
+			StarterGui:SetCore(name, player)
+		end)
+	end
+	local function choose(player: Player)
+		local again = chosen == player
+		deselect()
+		if player ~= me and not again then
+			chosen = player
+			list.ScrollingEnabled = false
+			local blocked = false
+			pcall(function()
+				blocked = table.find(StarterGui:GetCore("GetBlockedUserIds"), player.UserId) ~= nil
+			end)
+			local status = friends[player]
+			local entries: { { string | (() -> ()) } } = {}
+			if not blocked and status == Enum.FriendStatus.Friend then
+				table.insert(entries, { "Unfriend Player", function()
+					prompt("PromptUnfriend", player)
+				end })
+			elseif not blocked then
+				local text = if status == Enum.FriendStatus.FriendRequestReceived then "Accept Friend Request" else "Send Friend Request"
+				table.insert(entries, { text, function()
+					prompt("PromptSendFriendRequest", player)
+				end })
+			end
+			table.insert(entries, { if blocked then "Unblock Player" else "Block Player", function()
+				prompt(if blocked then "PromptUnblockPlayer" else "PromptBlockPlayer", player)
+			end })
+			table.insert(entries, { "Report Abuse", report })
+			local y = rows[player].frame.Position.Y.Offset - list.CanvasPosition.Y + HEAD
+			local tall = #entries * (ENTRY + GAP) - GAP
+			if xbox then
+				y = math.max(math.min(y, HEAD + list.Size.Y.Offset - tall), 0)
+			end
+			popup = Kit.New("Frame", popups, { Name = "Popup", Position = UDim2.new(1, 1, 0, y), Size = UDim2.new(1, 0, 0, tall) })
+			Kit.Trap(popup)
+			for index, entry in entries do
+				local new = Kit.New("TextButton", popup, {
+					Name = entry[1], Text = entry[1], Position = UDim2.fromOffset(0, (index - 1) * (ENTRY + GAP)), Size = UDim2.new(1, 0, 0, ENTRY), AutoButtonColor = true,
+					BackgroundColor3 = BACK, BackgroundTransparency = SEEN, TextSize = SIZE, TextColor3 = TEXT, TextStrokeColor3 = STROKE, TextStrokeTransparency = if xbox then 1 else 0.75,
+				})
+				new.Activated:Connect(function()
+					deselect()
+					paint()
+					act(entry[2] :: () -> ())
+				end)
+				if focused and index == 1 then
+					Kit.Select(new)
+				end
+			end
+			Kit.Tween(popup, 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut, { Position = UDim2.fromOffset(0, y) })
+		end
+		paint()
+	end
+
+	local function showFriend(player: Player)
+		local row, status = rows[player], friends[player]
+		if not row or xbox then
+			return
+		end
+		local name = if status == Enum.FriendStatus.Friend then "icon_friends_16.png"
+			elseif status == Enum.FriendStatus.FriendRequestSent then "icon_friendrequestsent_16.png"
+			elseif status == Enum.FriendStatus.FriendRequestReceived then "icon_friendrequestrecieved-16.png"
+			else nil
+		local label = row.back:FindFirstChild("Social") or icon(row.back, "Social", 19)
+		label.Visible, label.Image = name ~= nil, if name then Kit.Picture(name) else ""
+		local x = if name then 37 else 19
+		row.name.Position, row.name.Size = UDim2.new(0.01, x, 0, 0), UDim2.new(-0.01, WIDE - x, 1, 0)
+	end
+	local function newRow(key: any, title: string, tall: number, color: Color3, top: boolean): Row
+		local frame = Kit.New("Frame", if top then box else list, { Name = title, Size = UDim2.new(1, -PAD * 2, 0, tall) })
+		local back = Kit.New("TextButton", frame, { Name = "Back", Size = UDim2.new(0, WIDE, 1, 0), BackgroundColor3 = color, BackgroundTransparency = if top then 0 else SEEN, Selectable = not top and isPlayer(key) })
+		shadow(back)
+		local x = 1
+		local player: Player? = if top then me elseif isPlayer(key) then key else nil
+		if player then
+			local who = player
+			local badge = icon(back, "Badge", x)
+			back.Activated:Connect(function()
+				choose(who)
+			end)
+			x += ICON + 2
+			if xbox then
+				badge.Image = `rbxthumb://type=Avatar&id={who.UserId}&w=100&h=100`
+			end
+			task.defer(function() -- these ask Roblox's servers. Once the row is there
+				local mark = ""
+				pcall(function()
+					local group = game.CreatorType == Enum.CreatorType.Group
+					if (group and (who :: any):GetRankInGroup(game.CreatorId) == 255) or (not group and who.UserId == game.CreatorId) then
+						mark = Kit.Picture("icon_placeowner.png")
+					end
+					if (who :: any):IsInGroup(ADMINS) then
+						mark = Kit.Picture("icon_admin-16.png")
+					end
+				end)
+				if not xbox then
+					badge.Image = mark
+				end
+				local ok, status = pcall(function()
+					return (me :: any):GetFriendStatus(who)
+				end)
+				if ok and who ~= me and not friends[who] then
+					friends[who] = status
+					showFriend(who)
+				end
+			end)
+		end
+		local name = words(back, {
+			Name = "PlayerName", Text = title, Position = UDim2.new(0.01, x, 0, 0), Size = UDim2.new(-0.01, WIDE - x, 1, 0),
+			TextXAlignment = Enum.TextXAlignment.Left, ClipsDescendants = true, Font = if top then Kit.Bold else Enum.Font.SourceSans,
+		})
+		local row: Row = { frame = frame, name = name, back = back, cells = {} }
+		rows[key] = row
+		return row
+	end
+
+	local self = {}
+	function self.Update(board: Board)
+		if destroyed then
+			return
+		end
+		local used: { [any]: boolean } = {}
+		local across = WIDE + #board.stats * (SCORE + GAP)
+		-- Its place, and its scores
+		local function set(key: any, title: string, tall: number, color: Color3, y: number, values: { [string]: any }, kind: string)
+			used[key] = true
+			local row = rows[key] or newRow(key, title, tall, color, kind == "top")
+			row.frame.Position = UDim2.fromOffset(PAD, y)
+			if kind == "team" then
+				row.name.Text, row.back.BackgroundColor3 = title, color
+			end
+			for name, cell in row.cells do
+				if not table.find(board.stats, name) then
+					cell:Destroy()
+					row.cells[name] = nil
+				end
+			end
+			for index, name in board.stats do
+				local cell = row.cells[name]
+				if not cell then
+					cell = Kit.New("Frame", row.frame, { Name = name, BackgroundTransparency = if kind == "top" then 0 else SEEN })
+					shadow(cell)
+					local top = kind == "top"
+					words(cell, {
+						Name = "Score", Font = if kind == "player" then Enum.Font.SourceSans else Kit.Bold,
+						Position = UDim2.fromScale(0, if top then 0.5 else 0), Size = UDim2.fromScale(1, if top then 0.5 else 1),
+					})
+					if top then
+						words(cell, { Name = "Title", Text = name, Size = UDim2.fromScale(1, 0.5), ClipsDescendants = true })
+					end
+					row.cells[name] = cell
+				end
+				cell.BackgroundColor3 = if key == chosen then CHOSEN else color
+				cell.Position, cell.Size = UDim2.fromOffset(WIDE + GAP + (index - 1) * (SCORE + GAP), 0), UDim2.new(0, SCORE, 1, 0)
+				cell.Score.Text = if values[name] == nil then "" else Leaderboard.Format(values[name])
+			end
+		end
+		local y = 0
+		local teams = #board.groups > 1 or (board.groups[1] and board.groups[1].team ~= nil)
+		for _, group in board.groups do
+			if teams then
+				local team = group.team
+				set(team or "Neutral", if team then team.Name else "Neutral", TEAM, if team then team.TeamColor.Color else BrickColor.new("White").Color, y, group.sums, "team")
+				y += TEAM + GAP
+			end
+			for _, entry in group.entries do
+				set(entry.player, entry.player.Name, TALL, BACK, y, entry.values, "player")
+				y += TALL + GAP
+				if xbox and entry.player == me then
+					set("Top", me.Name, TALL, Color3.fromRGB(25, 25, 25), 0, entry.values, "top")
+				end
+			end
+		end
+		for key, row in rows do
+			if not used[key] then
+				if key == chosen then
+					deselect()
+				end
+				friends[key] = nil
+				row.frame:Destroy()
+				rows[key] = nil
+			end
+		end
+		if xbox then
+			across += PAD * 2
+			box.Position, box.Size = UDim2.new(0.5, -across / 2, 0, 110), UDim2.new(0, across, 0.8, 0)
+		else
+			box.Position, box.Size = UDim2.new(1, -across, 0, 2), UDim2.new(0, across, 0.5, 0)
+		end
+		list.CanvasSize = UDim2.fromOffset(0, y)
+		-- As tall as what is in it, but not more than the box
+		list.Size = UDim2.new(1, 0, 0, math.min(y, (root.AbsoluteSize.Y / (root:GetAttribute("Scale") :: number)) * (if xbox then 0.8 else 0.5) - HEAD))
+	end
+	function self.Show(on: boolean)
+		if box.Visible == on then
+			return
+		end
+		box.Visible = on
+		if not on then
+			self.Focus(false)
+			deselect()
+			paint()
+		end
+	end
+	function self.Focus(on: boolean)
+		local at = Kit.Selected()
+		local inside = at ~= nil and at:IsDescendantOf(box)
+		focused = on
+		if on and not inside then -- also when who had it has left
+			local first: any = nil
+			for key, row in rows do
+				if isPlayer(key) and (not first or row.frame.Position.Y.Offset < first.frame.Position.Y.Offset) then
+					first = row
+				end
+			end
+			Kit.Select(if first then first.back else nil)
+		elseif not on and inside then
+			Kit.Select(nil)
+		end
+	end
+	function self.Back(): boolean -- from the popup
+		local was = chosen ~= nil
+		deselect()
+		paint()
+		return was
+	end
+	function self.Destroy()
+		destroyed = true
+		self.Show(false)
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		box:Destroy()
+	end
+
+	pcall(function()
+		local changed: any = (me :: any).FriendStatusChanged
+		table.insert(connections, (changed:Connect(function(player: Player, status: Enum.FriendStatus)
+			friends[player] = status
+			showFriend(player)
+		end)))
+	end)
+	table.insert(connections, UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		if not processed and chosen and input.UserInputType == Enum.UserInputType.MouseButton1 then
+			deselect()
+			paint()
+		end
+	end))
+	return self
+end
+
+return Leaderboard
+end)()
+
+local Hub = (function()
+-- Roblox's old menu in the game: settings, help, the players, leaving and resetting.
+local CaptureService: any = game:GetService("CaptureService")
+local GuiService: any = game:GetService("GuiService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local SocialService = game:GetService("SocialService")
+local StarterGui: any = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
+
+
+local Hub = {}
+
+local BLUE, GRAY = Color3.fromRGB(0, 162, 255), Color3.fromRGB(78, 84, 96)
+local HIDDEN = UDim2.new(0, 0, -1, -36)
+local STICK = 0.8 -- how far the stick has to go
+local REPEAT = 0.2 -- seconds between the steps of a slider that goes on
+local OWN = "This part of the old menu can't work any more. Roblox's own menu has it. You can always open that one with Shift + Escape."
+
+type Host = {
+	root: Frame,
+	xbox: boolean,
+	height: () -> number, -- of the root, in the old menu's pixels
+	own: () -> (), -- opens Roblox's own menu
+	changed: (open: boolean) -> (),
+}
+type Hub = { Open: (page: string?) -> (), Close: () -> (), Back: () -> (), IsOpen: () -> boolean, Destroy: () -> () }
+
+type Page = { frame: any, tall: number, first: GuiObject? }
+type Tab = { name: string, icon: string, size: Vector2, x: number, wide: number, build: (page: Page) -> () }
+
+-- What the keyboard does: each column of the help, from top to bottom
+local HELP: { { { string } } } = {
+	{ { "Character Movement" }, { "Move Forward", "W/Up Arrow" }, { "Move Backward", "S/Down Arrow" }, { "Move Left", "A/Left Arrow" }, { "Move Right", "D/Right Arrow" }, { "Jump", "Space" },
+		{ "Camera Movement" }, { "Rotate", "Right Mouse Button" }, { "Zoom In/Out", "Mouse Wheel" }, { "Zoom In", "I" }, { "Zoom Out", "O" } },
+	{ { "Accessories" }, { "Equip Tools", "1,2,3..." }, { "Unequip Tools", "1,2,3..." }, { "Drop Tool", "Backspace" }, { "Use Tool", "Left Mouse Button" }, { "Drop Hats", "+" },
+		{ "Menu Items" }, { "ROBLOX Menu", "ESC" }, { "Backpack", "~" }, { "Playerlist", "TAB" }, { "Chat", "/" } },
+	{ { "Misc" }, { "Screenshot", "Print Screen" }, { "Record Video", "F12" }, { "Dev Console", "F9" }, { "Mouselock", "Shift" }, { "Graphics Level", "F10" }, { "Fullscreen", "F11" } },
+}
+-- And the gamepad: where the words are beside its picture, on a PC and on the Xbox (scale and pixels across, scale down)
+local PADS: { { any } } = {
+	{ "Switch Tool", -0.01, 0, 0, 50, 0 }, { "Game Menu Toggle", -0.11, 0, 0, -38, 0.15 }, { "Move", -0.08, 0, 0, -80, 0.31 }, { "Menu Navigation", -0.125, 0, 0, -50, 0.46 },
+	{ "Use Tool", 0.96, 0, 0.96, 0, 0 }, { "ROBLOX Menu", 0.9, 0, 0.96, 0, 0.15 }, { "Back", 1.01, 0, 0.96, 0, 0.31 }, { "Jump", 0.91, 0, 0.96, 0, 0.46 },
+	{ "Rotate Camera", 0.91, 0, 1, 0, 0.62 }, { "Camera Zoom", 0.91, 0, 1, 0, 0.77 },
+}
+
+-- The mouse setting for a step of its slider, and back: 0 is 0.2, 4 is 1, 10 is 4
+function Hub.MouseOf(step: number): number
+	return 0.03 * step ^ 2 + 0.08 * step + 0.2
+end
+function Hub.StepOf(sensitivity: number): number
+	return math.clamp(math.floor(2 / 3 * (math.sqrt(math.max(75 * sensitivity - 11, 4)) - 2) + 1e-4), 1, 10)
+end
+-- The engine's level for a step of the graphics slider
+function Hub.LevelOf(step: number, most: number): number
+	local level = if step <= 1 then 1 else math.floor((most - 1) * step / 10)
+	return if level == 20 then 21 else level
+end
+
+local function gamepad(input: Enum.UserInputType): boolean
+	return string.sub(input.Name, 1, 7) == "Gamepad"
+end
+
+function Hub.New(host: Host): Hub
+	local xbox = host.xbox
+	local BIG, BAR, WIDE = if xbox then 36 else 24, if xbox then 100 else 60, if xbox then 1200 else 800
+	local me = Players.LocalPlayer :: Player
+	local settings_: any = (UserSettings() :: any):GetService("UserGameSettings")
+	local clip = Kit.New("Frame", host.root, { Name = "Hub", Size = UDim2.fromScale(1, 1), ClipsDescendants = true, ZIndex = 5 })
+	local open, asking = false, false -- asking: whether to leave or reset
+	local connections: { RBXScriptConnection } = {} -- while it is open
+	local steps: { [GuiObject]: { step: (by: number) -> (), goesOn: boolean } } = {} -- what left and right change
+	local held: { step: (by: number) -> (), by: number, at: number }? = nil
+	local shield: any, bar: any, view: any, foot: any
+	local pages: { [string]: Page } = {}
+	local heads: { [string]: any } = {}
+	local tabs: { Tab } = {}
+	local current: string? = nil
+	local before: string? = nil -- where Back goes from the question
+	local close: () -> ()
+	local self: Hub
+
+	local function on(signal: any, run: (...any) -> ())
+		table.insert(connections, (signal:Connect(run)))
+	end
+
+	-- --- rows of the settings ---
+	local function row(page: Page, name: string, class: string?): any
+		local tall = if xbox then 90 else 50
+		local new = Kit.New(class or "Frame", page.frame, { Name = name, Position = UDim2.fromOffset(0, page.tall), Size = UDim2.new(1, 0, 0, tall) })
+		Kit.New("TextLabel", new, { Name = "Label", Text = name, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 200, 1, 0), Font = Kit.Bold, TextSize = BIG, TextXAlignment = Enum.TextXAlignment.Left })
+		page.tall += tall
+		return new
+	end
+	-- The part at the right that has the focus, with its arrows
+	local function control(page: Page, line: any, goesOn: boolean, step: (by: number) -> (), lit: (on: boolean) -> ()): (any, any, any)
+		local new = Kit.New("ImageButton", line, { Name = "Control", Position = UDim2.new(1, -502, 0.5, -25), Size = UDim2.fromOffset(502, 50) })
+		Kit.Plain(new)
+		new.NextSelectionLeft, new.NextSelectionRight = new, new
+		steps[new] = { step = step, goesOn = goesOn }
+		page.first = page.first or new
+		line.MouseEnter:Connect(function()
+			if new.Selectable then
+				Kit.Select(new)
+			end
+		end)
+		new.SelectionGained:Connect(function()
+			line.BackgroundTransparency = 0.5
+			lit(true)
+		end)
+		new.SelectionLost:Connect(function()
+			line.BackgroundTransparency = 1
+			lit(false)
+		end)
+		local function arrow(name: string, x: UDim, imageX: UDim, by: number): any
+			local one = Kit.New("ImageButton", new, { Name = name, Position = UDim2.new(x, UDim.new(0.5, -25)), Size = UDim2.fromOffset(50, 50), Selectable = false, ZIndex = 2 })
+			Kit.New("ImageLabel", one, { Name = "Image", Image = Kit.Picture(`Settings/Slider/{name}.png`), Position = UDim2.new(imageX, UDim.new(0.5, -15)), Size = UDim2.fromOffset(18, 30) })
+			one.InputBegan:Connect(function(input: InputObject)
+				if input.UserInputType == Enum.UserInputType.MouseButton1 and new.Selectable then
+					step(by)
+					held = if goesOn then { step = step, by = by, at = os.clock() + REPEAT } else nil
+				end
+			end)
+			return one
+		end
+		return new, arrow("Left", UDim.new(), UDim.new(1, -24), -1), arrow("Right", UDim.new(1, -50), UDim.new(0, 6), 1)
+	end
+	local function selector(page: Page, name: string, choices: { string }, start: number, changed: (index: number) -> ()): any
+		local line = row(page, name)
+		local index = start
+		local shown: any
+		local new: any
+		local function label(text: string, x: number, faint: number): any
+			return Kit.New("TextLabel", new, { Name = "Choice", Text = text, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -120, 1, 0), TextSize = BIG, TextTransparency = faint })
+		end
+		local function step(by: number)
+			index = (index + by - 1) % #choices + 1
+			local old = shown
+			old.Name = "Old"
+			Kit.Tween(old, 0.135, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { Position = UDim2.fromOffset(-by * 180 + (if by > 0 then 95 else 0), 0), TextTransparency = 1 }).Completed:Once(function()
+				old:Destroy()
+			end)
+			shown = label(choices[index], by * 180 + (if by < 0 then 95 else 0), 1)
+			Kit.Tween(shown, 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = UDim2.fromOffset(60, 0), TextTransparency = 0 })
+			changed(index)
+		end
+		new = control(page, line, false, step, function(lit)
+			shown.TextTransparency = if lit then 0 else 0.5
+		end)
+		shown = label(choices[index], 60, 0.5)
+		new.Activated:Connect(function()
+			step(1)
+		end)
+		return new
+	end
+	-- Ten blocks. Returns its row, and what switches it on and off
+	local function slider(page: Page, name: string, start: number, least: number, changed: (value: number) -> ()): (any, (on: boolean) -> ())
+		local line = row(page, name, "CanvasGroup")
+		local value = math.clamp(start, least, 10)
+		local blocks: { any } = {}
+		local enabled, focused = true, false
+		local new: any, left: any, right: any
+		local function show()
+			left.Visible, right.Visible = value > least, value < 10
+			for index, block in blocks do
+				local lit = enabled and index <= value
+				local faint = if focused then 0 else 0.36
+				if index == 1 or index == 10 then
+					block.Image = Kit.Picture(`Settings/Slider/{if lit then "Selected" else ""}Bar{if index == 1 then "Left" else "Right"}.png`)
+					block.ImageTransparency = faint
+				else
+					block.BackgroundColor3, block.BackgroundTransparency = if lit then BLUE else GRAY, faint
+				end
+			end
+		end
+		local function set(to: number)
+			to = math.clamp(to, least, 10)
+			if enabled and to ~= value then
+				value = to
+				show()
+				changed(value)
+			end
+		end
+		new, left, right = control(page, line, true, function(by)
+			set(value + by)
+		end, function(lit)
+			focused = lit
+			show()
+		end)
+		for index = 1, 10 do
+			local block = Kit.New("ImageButton", new, {
+				Name = `Step{index}`, Position = UDim2.new(0, 58 + (index - 1) * 39, 0.5, -12), Size = UDim2.fromOffset(35, 24), Selectable = false,
+				ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(3, 3, 32, 21),
+			})
+			blocks[index] = block
+			block.InputBegan:Connect(function(input: InputObject)
+				if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+					return
+				end
+				set(index)
+				local moved: RBXScriptConnection, ended: RBXScriptConnection
+				moved = UserInputService.InputChanged:Connect(function(now: InputObject)
+					if now.UserInputType == Enum.UserInputType.MouseMovement then
+						local across = (now.Position.X - blocks[1].AbsolutePosition.X) / math.max(blocks[2].AbsolutePosition.X - blocks[1].AbsolutePosition.X, 1)
+						set(math.floor(across) + 1)
+					end
+				end)
+				ended = UserInputService.InputEnded:Connect(function(now: InputObject)
+					if now.UserInputType == Enum.UserInputType.MouseButton1 then
+						moved:Disconnect()
+						ended:Disconnect()
+					end
+				end)
+				table.insert(connections, moved)
+				table.insert(connections, ended)
+			end)
+		end
+		show()
+		return line, function(to: boolean)
+			enabled, new.Selectable = to, to
+			line.GroupTransparency = if to then 0 else 0.8
+			show()
+		end
+	end
+
+	-- --- the pages ---
+	local function choicesOf(kind: any, names: { [string]: string }, now: any): ({ string }, { any }, number)
+		local words: { string }, items: { any }, at = {}, kind:GetEnumItems(), 1
+		for index, item in items do
+			words[index] = names[item.Name] or item.Name
+			if item == now then
+				at = index
+			end
+		end
+		return words, items, at
+	end
+	local function settingsPage(page: Page)
+		-- Or that the game doesn't let one choose
+		local function choice(name: string, free: boolean, choices: { string }, start: number, changed: (index: number) -> ())
+			local first = page.first
+			local new = selector(page, name, choices, start, changed)
+			if not free then
+				new.Visible, new.Selectable = false, false
+				page.first = first
+				Kit.New("TextLabel", new.Parent, { Name = "Fixed", Text = "Set by Developer", Position = UDim2.new(1, -350, 0, 0), Size = UDim2.new(0, 200, 1, 0) })
+			end
+		end
+		if UserInputService.MouseEnabled then
+			choice("Shift Lock Switch", me.DevEnableMouseLock, { "On", "Off" }, if settings_.ControlMode == Enum.ControlMode.MouseLockSwitch then 1 else 2, function(index)
+				settings_.ControlMode = if index == 1 then Enum.ControlMode.MouseLockSwitch else Enum.ControlMode.Classic
+			end)
+		end
+		local cameras, camera, cameraAt = choicesOf(Enum.ComputerCameraMovementMode, { Default = "Default (Classic)" }, settings_.ComputerCameraMovementMode)
+		choice("Camera Mode", me.DevComputerCameraMode == Enum.DevComputerCameraMovementMode.UserChoice, cameras, cameraAt, function(index)
+			settings_.ComputerCameraMovementMode = camera[index]
+		end)
+		if not xbox then
+			local moves, move, moveAt = choicesOf(Enum.ComputerMovementMode, { Default = "Default (Keyboard)", KeyboardMouse = "Keyboard + Mouse", ClickToMove = "Click to Move" }, settings_.ComputerMovementMode)
+			choice("Movement Mode", me.DevComputerMovementMode == Enum.DevComputerMovementMode.UserChoice, moves, moveAt, function(index)
+				settings_.ComputerMovementMode = move[index]
+			end)
+		end
+		if UserInputService.MouseEnabled then
+			local was: number = settings_.MouseSensitivity
+			pcall(function() -- the mouse goes by these two by now
+				was = settings_.MouseSensitivityThirdPerson.X
+			end)
+			local start = Hub.StepOf(was)
+			slider(page, "Mouse Sensitivity", start, 1, function(step)
+				local to = if step == start then was else Hub.MouseOf(step) -- today's menu allows less than the least of this one
+				settings_.MouseSensitivity = to
+				pcall(function()
+					settings_.MouseSensitivityFirstPerson, settings_.MouseSensitivityThirdPerson = Vector2.new(to, to), Vector2.new(to, to)
+				end)
+			end)
+		end
+		if UserInputService.GamepadEnabled then -- the old menu had none, as it couldn't be changed. 0.2 is what everybody starts with, and the least
+			slider(page, "Gamepad Sensitivity", math.round(settings_.GamepadCameraSensitivity / 0.2), 1, function(step)
+				settings_.GamepadCameraSensitivity = step * 0.2
+			end)
+		end
+		local sound = Kit.New("Sound", shield, {
+			Name = "Volume", SoundId = Files.Asset(if xbox then "ui/metalstone2.mp3" else "ui/uuhhh.mp3") or `rbxasset://sounds/{if xbox then "volume_slider" else "oof"}.ogg`,
+		})
+		slider(page, "Volume", math.floor(settings_.MasterVolume * 10 + 1e-4), 0, function(value)
+			sound.Volume = value / 10
+			sound:Play()
+			settings_.MasterVolume = value / 10
+		end)
+		if xbox then
+			return
+		end
+		selector(page, "Fullscreen", { "On", "Off" }, if settings_:InFullScreen() then 1 else 2, function()
+			GuiService:ToggleFullscreen()
+		end)
+		local rendering: any = (settings() :: any).Rendering
+		local saved = settings_.SavedQualityLevel
+		local automatic = saved == Enum.SavedQualitySetting.Automatic
+		local quality = if automatic then 5 else saved.Value
+		local enable: (on: boolean) -> ()
+		local function apply()
+			settings_.SavedQualityLevel = quality
+			rendering.QualityLevel = Hub.LevelOf(quality, rendering:GetMaxQualityLevel())
+		end
+		selector(page, "Graphics Mode", { "Automatic", "Manual" }, if automatic then 1 else 2, function(index)
+			enable(index == 2)
+			if index == 2 then
+				apply()
+			else
+				settings_.SavedQualityLevel, rendering.QualityLevel = Enum.SavedQualitySetting.Automatic, Enum.QualityLevel.Automatic
+			end
+		end)
+		local _, switch = slider(page, "Graphics Quality", quality, 1, function(value)
+			quality = value
+			apply()
+		end)
+		enable = switch
+		enable(not automatic)
+	end
+	local function playersPage(page: Page)
+		local list = Players:GetPlayers()
+		table.sort(list, function(a: Player, b: Player): boolean
+			return a.Name < b.Name
+		end)
+		page.tall = 20
+		for _, player in list do
+			local line = Kit.New("ImageLabel", page.frame, {
+				Name = player.Name, Position = UDim2.fromOffset(0, page.tall), Size = UDim2.new(1, 0, 0, 60),
+				Image = Kit.Picture("dialog_white.png"), ImageTransparency = 0.85, ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(10, 10, 10, 10),
+			})
+			page.tall += 80
+			line.MouseEnter:Connect(function()
+				line.ImageTransparency = 0.65
+			end)
+			line.MouseLeave:Connect(function()
+				line.ImageTransparency = 0.85
+			end)
+			Kit.New("ImageLabel", line, { Name = "Icon", Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(36, 36), Image = `rbxthumb://type=Avatar&id={math.max(1, player.UserId)}&w=100&h=100` })
+			Kit.New("TextLabel", line, { Name = "PlayerName", Text = player.Name, Position = UDim2.fromOffset(60, 0), Size = UDim2.new(1, -270, 1, 0), TextXAlignment = Enum.TextXAlignment.Left })
+			if player ~= me then
+				local place, size = UDim2.new(1, -198, 0, 7), UDim2.fromOffset(182, 46)
+				local ok, status = pcall(function()
+					return (me :: any):GetFriendStatus(player)
+				end)
+				local text = if not ok then nil elseif status == Enum.FriendStatus.Friend then "Friend" elseif status == Enum.FriendStatus.FriendRequestSent then "Request Sent" else nil
+				if text then
+					Kit.New("TextLabel", line, { Name = "Status", Text = text, Position = place, Size = size })
+				else
+					local add = Kit.Button(line, "Add Friend", "Add Friend", size, place, false, function()
+						if gamepad(UserInputService:GetLastInputType()) then
+							close() -- the question needs the stick
+						end
+						pcall(function()
+							StarterGui:SetCore("PromptSendFriendRequest", player) -- Roblox asks first
+						end)
+					end)
+					page.first = page.first or add
+				end
+			end
+		end
+		page.tall -= 5
+	end
+	local function titled(page: Page, y: number, title: string, about: string)
+		Kit.New("TextLabel", page.frame, { Name = "Title", Text = title, Position = UDim2.fromOffset(10, y), Size = UDim2.new(1, 0, 0, 36), Font = Kit.Bold, TextSize = 36, TextXAlignment = Enum.TextXAlignment.Left })
+		Kit.New("TextLabel", page.frame, {
+			Name = "About", Text = about, Position = UDim2.fromOffset(10, y + 36), Size = UDim2.new(1, -20, 0, 70), TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+		})
+	end
+	local function ownButton(page: Page, y: number): any
+		return Kit.Button(page.frame, "Own", "Open Roblox's Menu", UDim2.fromOffset(300, 44), UDim2.fromOffset(410, y), false, function()
+			close()
+			host.own()
+		end)
+	end
+	local function reportPage(page: Page)
+		titled(page, 20, "Report", OWN)
+		page.first = ownButton(page, 126)
+		page.tall = 180
+	end
+	local function recordPage(page: Page)
+		titled(page, 20, "Screenshot", "By clicking the 'Take Screenshot' button, the menu will close and take a screenshot.")
+		page.first = Kit.Button(page.frame, "Take Screenshot", "Take Screenshot", UDim2.fromOffset(300, 44), UDim2.fromOffset(410, 126), false, function()
+			close()
+			task.wait(0.6) -- it has moved out by then
+			pcall(function()
+				CaptureService:CaptureScreenshot(function(picture)
+					CaptureService:PromptSaveCapturesToGallery({ picture }, function() end)
+				end)
+			end)
+		end)
+		titled(page, 200, "Video", OWN)
+		ownButton(page, 306)
+		page.tall = 400
+	end
+	local function helpPage(page: Page)
+		local keys = Kit.New("Frame", page.frame, { Name = "Keys", Size = UDim2.fromScale(1, 1) })
+		for column, lines in HELP do
+			local y = 0
+			for index, line in lines do
+				local x, wide = (column - 1) / 3, 1 / 3
+				if #line == 1 then -- a title
+					y += if index > 1 then 50 else 0
+					Kit.New("TextLabel", keys, { Name = line[1], Text = line[1], Position = UDim2.new(x, (column - 1) * 4 + 9, 0, y), Size = UDim2.new(wide, -13, 0, 30), Font = Kit.Bold, TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left })
+					y += 30
+				else
+					local box = Kit.New("Frame", keys, { Name = line[1], Position = UDim2.new(x, (column - 1) * 4, 0, y), Size = UDim2.new(wide, -4, 0, 42), BackgroundTransparency = 0.65 })
+					Kit.New("TextLabel", box, { Name = "Action", Text = line[1], Position = UDim2.fromOffset(9, 0), Size = UDim2.new(0.4, -9, 1, 0), Font = Kit.Bold, TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left })
+					Kit.New("TextLabel", box, { Name = "Key", Text = line[2], Position = UDim2.new(0.5, -4, 0, 0), Size = UDim2.new(0.6, 0, 1, 0), TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left })
+					y += 44
+				end
+			end
+		end
+		local size = if xbox then Vector2.new(1334, 570) else Vector2.new(650, 239)
+		local pad = Kit.New("ImageLabel", page.frame, {
+			Name = "Gamepad", Image = Kit.Picture(`Settings/Help/{if xbox then "XboxController" else "GenericController"}.png`), ScaleType = Enum.ScaleType.Fit,
+			Position = UDim2.new(0.5, -size.X / 2 - (if xbox then 50 else 0), 0, 50), Size = UDim2.fromOffset(size.X, size.Y),
+		})
+		for _, one in PADS do
+			Kit.New("TextLabel", pad, {
+				Name = one[1], Text = one[1], Position = if xbox then UDim2.new(one[4], one[5], one[6], -18) else UDim2.new(one[2], one[3], one[6], -12),
+				Size = UDim2.fromOffset(170, BIG), Font = Kit.Bold, TextSize = BIG, TextXAlignment = Enum.TextXAlignment.Left,
+			})
+		end
+		local function which()
+			local last = UserInputService:GetLastInputType()
+			pad.Visible = gamepad(last) or (xbox and last == Enum.UserInputType.None)
+			keys.Visible = not pad.Visible
+		end
+		which()
+		on(UserInputService.LastInputTypeChanged, which)
+		page.tall = 570 + (if xbox then 100 else 0)
+	end
+	-- Whether to leave or to reset
+	local function question(text: string, yes: string, no: string, run: () -> ()): (page: Page) -> ()
+		return function(page)
+			local size = if xbox then UDim2.fromOffset(300, 80) else UDim2.fromOffset(200, 50)
+			local label = Kit.New("TextLabel", page.frame, {
+				Name = "Question", Text = text, Position = UDim2.fromOffset(0, if xbox then 100 else 0), Size = UDim2.new(1, 0, 0, 200), Font = Kit.Bold, TextSize = if xbox then 48 else 36, TextWrapped = true,
+			})
+			page.first = Kit.Button(label, yes, yes, size, UDim2.new(0.5, -size.X.Offset - 20, 1, -30), xbox, run)
+			Kit.Button(label, no, no, size, UDim2.new(0.5, 20, 1, -30), xbox, function()
+				self.Back()
+			end)
+			page.tall = 400
+		end
+	end
+	local function leave()
+		local ok = pcall(function()
+			(game :: any):Shutdown()
+		end)
+		if not ok then
+			me:Kick("You left the game.")
+		end
+	end
+	local function reset()
+		close()
+		local allowed: any = true
+		pcall(function()
+			allowed = StarterGui:GetCore("ResetButtonCallback")
+		end)
+		if typeof(allowed) == "Instance" then
+			(allowed :: any):Fire() -- the game does it in its own way
+		elseif allowed ~= false then
+			local body = me.Character and me.Character:FindFirstChildOfClass("Humanoid")
+			if body then
+				body.Health = 0
+			end
+		end
+	end
+	local QUESTIONS: { [string]: (page: Page) -> () } = {
+		Leave = question("Are you sure you want to leave the game?", "Leave", "Don't Leave", leave),
+		Reset = question("Are you sure you want to reset your character?", "Reset", "Don't Reset", reset),
+	}
+	local big = if xbox then "@2x" else ""
+	tabs = {
+		{ name = "Players", icon = "PlayersTabIcon", size = Vector2.new(44, 37), x = 15, wide = 150, build = playersPage },
+		{ name = "Settings", icon = `GameSettingsTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(45, 45), x = if xbox then 0 else 15, wide = if xbox then 280 else 169, build = settingsPage },
+		{ name = "Report", icon = "ReportAbuseTab", size = Vector2.new(36, 43), x = 20, wide = 150, build = reportPage },
+		{ name = "Help", icon = `HelpTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(44, 44), x = if xbox then 0 else 10, wide = if xbox then 210 else 130, build = helpPage },
+		{ name = "Record", icon = "RecordTab", size = Vector2.new(41, 40), x = 5, wide = 130, build = recordPage },
+	}
+	if xbox then -- it had only these
+		tabs = { tabs[2], tabs[4] }
+	end
+
+	-- --- moving around in it ---
+	local function pageOf(name: string): Page
+		local made: Page? = pages[name]
+		if made then
+			return made
+		end
+		local build: any = QUESTIONS[name]
+		for _, tab in tabs do
+			if tab.name == name then
+				build = tab.build
+			end
+		end
+		local new: Page = { frame = Kit.New("Frame", view, { Name = name, Size = UDim2.fromScale(1, 1) }), tall = 0, first = nil }
+		pages[name] = new
+		build(new)
+		new.frame.Size = UDim2.new(1, 0, 0, new.tall)
+		return new
+	end
+	local function show(name: string, direction: number?)
+		local old = if current then pages[current] else nil
+		if current == name then
+			return
+		end
+		local page = pageOf(name)
+		current = name
+		asking = QUESTIONS[name] ~= nil
+		bar.Visible, foot.Visible = not asking, not asking
+		for other, head in heads do
+			local faint = if other == name then 0 else 0.5
+			head.Line.Visible, head.Icon.ImageTransparency, head.Icon.Title.TextTransparency = other == name, faint, faint
+		end
+		view.CanvasPosition, view.CanvasSize = Vector2.zero, UDim2.fromOffset(0, page.tall)
+		view.ClipsDescendants = name ~= "Help" or page.tall > view.Size.Y.Offset -- the words around the gamepad are wider than the page
+		page.frame.Visible = true
+		if old and direction then
+			page.frame.Position = UDim2.fromScale(direction, 0)
+			Kit.Tween(page.frame, 0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = UDim2.new() })
+			local gone = old.frame
+			Kit.Tween(gone, 0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { Position = UDim2.fromScale(-direction, 0) }).Completed:Once(function()
+				if current and pages[current] and pages[current].frame ~= gone then
+					gone.Visible = false
+				end
+			end)
+		else
+			page.frame.Position = UDim2.new()
+			if old then
+				old.frame.Visible = false
+			end
+		end
+		held = nil
+		Kit.Select(page.first)
+	end
+	local function placeOf(name: string?): number
+		for index, tab in tabs do
+			if tab.name == name then
+				return index
+			end
+		end
+		return 0
+	end
+	local function turn(by: number)
+		if not asking then
+			show(tabs[(placeOf(current) + by - 1) % #tabs + 1].name, by)
+		end
+	end
+	local function ask(name: string)
+		before = current
+		show(name)
+	end
+	close = function()
+		if not open then
+			return
+		end
+		open, held, current, before = false, nil, nil, nil
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		table.clear(connections)
+		table.clear(pages)
+		table.clear(steps)
+		table.clear(heads)
+		Kit.Unbind("HubKeys")
+		Kit.Unbind("HubFreeze")
+		Kit.Select(nil)
+		pcall(function()
+			(UserInputService :: any).OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.None
+		end)
+		local old = shield
+		old.Modal.Modal = false
+		Kit.Tween(old, 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = HIDDEN }).Completed:Once(function()
+			old:Destroy()
+		end)
+		host.changed(false)
+	end
+
+	local function footButton(name: string, text: string, x: number, pads: string, key: string, run: () -> ()): ()
+		local new = Kit.Button(foot, name, text, if xbox then UDim2.fromOffset(320, 120) else UDim2.fromOffset(260, 70), UDim2.new(0.5, x, 0.5, -25), xbox, run)
+		new.ImageTransparency = if xbox then 1 else 0
+		new.Selectable = false
+		new.Label.Size, new.Label.Position = UDim2.fromScale(1, 1), UDim2.fromOffset(if xbox then 60 else 10, -4)
+		local hint = Kit.New("ImageLabel", new, { Name = "Hint" })
+		local function say()
+			local last = UserInputService:GetLastInputType()
+			if gamepad(last) or (xbox and last ~= Enum.UserInputType.Keyboard) or key == "" then
+				hint.Image = Kit.Picture(`Settings/Help/{pads}Light{big}.png`)
+				hint.Size, hint.Position = if xbox then UDim2.fromOffset(90, 90) else UDim2.fromOffset(60, 60), if xbox then UDim2.new(0, 10, 0.5, -45) else UDim2.fromOffset(10, 5)
+			else
+				hint.Image, hint.Size, hint.Position = Kit.Picture(`Settings/Help/{key}.png`), UDim2.fromOffset(48, 48), UDim2.fromOffset(10, 8)
+			end
+		end
+		say()
+		on(UserInputService.LastInputTypeChanged, say)
+	end
+	local function invite()
+		pcall(function()
+			SocialService:PromptGameInvite(me)
+		end)
+	end
+	local function place()
+		local tall = host.height()
+		local most = if xbox then 800 else 600
+		local edge = tall * (if xbox then 0.07 else 0.05)
+		local room = tall - 2 * edge - 2 * BAR
+		local size = math.clamp(room, 150, most)
+		local fills = size == room -- then the bars are at the edges
+		bar.Position = if fills then UDim2.new(0.5, -WIDE / 2, 0, edge) else UDim2.new(0.5, -WIDE / 2, 0.5, -size / 2 - BAR)
+		foot.Position = if fills then UDim2.new(0.5, -WIDE / 2, 1, -edge - BAR) else UDim2.new(0.5, -WIDE / 2, 0.5, size / 2)
+		view.Position, view.Size = UDim2.new(0.5, -WIDE / 2, 0.5, -size / 2), UDim2.fromOffset(WIDE, size)
+	end
+	local function build()
+		shield = Kit.New("Frame", clip, { Name = "Shield", Position = HIDDEN, Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(41, 41, 41), BackgroundTransparency = 0.2, Active = true })
+		Kit.Trap(shield)
+		Kit.New("TextButton", shield, { Name = "Modal", Position = UDim2.new(0, 0, 1, -1), Size = UDim2.fromScale(1, 1), Modal = true, Selectable = false }) -- lets go of the mouse
+		view = Kit.New("ScrollingFrame", shield, { Name = "View", ClipsDescendants = true, Selectable = false, ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 12 })
+		bar = Kit.New("ImageLabel", shield, { Name = "Bar", Size = UDim2.fromOffset(WIDE, BAR), Image = Kit.Picture("Settings/MenuBarAssets/MenuBackground.png"), ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(4, 4, 6, 6) })
+		foot = Kit.New("Frame", shield, { Name = "Foot", Size = UDim2.fromOffset(WIDE, BAR) })
+		for index, tab in tabs do
+			local head = Kit.New("TextButton", bar, { Name = tab.name, Position = UDim2.new((index - 0.5) / #tabs, -tab.wide / 2, 0, 0), Size = UDim2.new(0, tab.wide, 1, 0), Selectable = false })
+			local picture = Kit.New("ImageLabel", head, {
+				Name = "Icon", Position = UDim2.new(0, tab.x, 0.5, if xbox then -43 else -tab.size.Y // 2), Size = UDim2.fromOffset(tab.size.X, tab.size.Y),
+				Image = Kit.Picture(`Settings/MenuBarIcons/{tab.icon}.png`), ScaleType = Enum.ScaleType.Fit,
+			})
+			Kit.New("TextLabel", picture, { Name = "Title", Text = tab.name, Position = UDim2.fromScale(1.2, 0), Size = UDim2.fromScale(1.05, 1), Font = Kit.Bold, TextSize = if xbox then 48 else 24, TextXAlignment = Enum.TextXAlignment.Left })
+			Kit.New("ImageLabel", head, { Name = "Line", Position = UDim2.new(0, 0, 1, -6), Size = UDim2.new(1, 0, 0, 6), Image = Kit.Picture("Settings/MenuBarAssets/MenuSelection.png"), ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(3, 1, 4, 5) })
+			heads[tab.name] = head
+			head.Activated:Connect(function()
+				show(tab.name, if index > placeOf(current) then 1 else -1)
+			end)
+		end
+		footButton("ResetCharacter", if xbox then "Reset Character" else "    Reset Character", if xbox then -550 else -400, "YButton", "ResetIcon", function()
+			ask("Reset")
+		end)
+		if xbox then
+			footButton("Invite", "Send Game Invites", -160, "XButton", "", invite)
+		else
+			footButton("LeaveGame", "Leave Game", -130, "XButton", "LeaveIcon", function()
+				ask("Leave")
+			end)
+		end
+		footButton("Resume", "Resume Game", if xbox then 200 else 140, "BButton", "EscapeIcon", close)
+		place()
+		on(host.root:GetPropertyChangedSignal("AbsoluteSize"), place)
+	end
+
+	local function input(object: InputObject, began: boolean)
+		local focus = Kit.Selected()
+		local at = if focus then steps[focus] else nil
+		local by = 0
+		local key = object.KeyCode
+		if key == Enum.KeyCode.DPadLeft or key == Enum.KeyCode.Left or key == Enum.KeyCode.A then
+			by = -1
+		elseif key == Enum.KeyCode.DPadRight or key == Enum.KeyCode.Right or key == Enum.KeyCode.D then
+			by = 1
+		elseif key == Enum.KeyCode.Thumbstick1 then
+			by = if math.abs(object.Position.X) > STICK then math.sign(object.Position.X) else 0
+			if by ~= 0 and held and held.by == by then
+				return -- still there
+			end
+		else
+			return
+		end
+		held = nil
+		if began and by ~= 0 and at then
+			at.step(by)
+			held = { step = at.step, by = by, at = if at.goesOn then os.clock() + REPEAT else math.huge }
+		end
+	end
+	local function openAt(page: string?)
+		if open then
+			return
+		end
+		open = true
+		build()
+		show(page or tabs[1].name)
+		Kit.Tween(shield, 0.5, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut, { Position = UDim2.new() })
+		-- The game gets none of these meanwhile
+		Kit.Bind("HubFreeze", 1, {
+			Enum.PlayerActions.CharacterForward, Enum.PlayerActions.CharacterBackward, Enum.PlayerActions.CharacterLeft, Enum.PlayerActions.CharacterRight, Enum.PlayerActions.CharacterJump,
+			Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.UserInputType.Gamepad1,
+		} :: { any }, function()
+			return true
+		end)
+		local KEYS: { [string]: () -> () } = {
+			ButtonL1 = function() turn(-1) end, ButtonR1 = function() turn(1) end,
+			Tab = function() turn(if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then -1 else 1) end,
+			PageUp = function() view.CanvasPosition -= Vector2.new(0, 100) end, PageDown = function() view.CanvasPosition += Vector2.new(0, 100) end,
+			R = function() ask("Reset") end, ButtonY = function() ask("Reset") end,
+			L = function() if not xbox then ask("Leave") end end, ButtonX = function() if xbox then invite() else ask("Leave") end end,
+			ButtonStart = close, ButtonB = close,
+		}
+		local codes: { any } = {}
+		for name in KEYS do
+			table.insert(codes, (Enum.KeyCode :: any)[name])
+		end
+		Kit.Bind("HubKeys", 2, codes, function(began, key)
+			if began and asking then
+				if key.KeyCode == Enum.KeyCode.ButtonB then
+					self.Back()
+				end
+			elseif began then
+				KEYS[key.KeyCode.Name]()
+			end
+			return true
+		end)
+		on(UserInputService.InputBegan, function(object: InputObject)
+			input(object, true)
+		end)
+		on(UserInputService.InputChanged, function(object: InputObject)
+			if object.KeyCode == Enum.KeyCode.Thumbstick1 then
+				input(object, true)
+			end
+		end)
+		on(UserInputService.InputEnded, function(object: InputObject)
+			if object.UserInputType == Enum.UserInputType.MouseButton1 then
+				held = nil
+			end
+			input(object, false)
+		end)
+		on(RunService.Heartbeat, function()
+			if held and os.clock() >= held.at then
+				held.at = os.clock() + REPEAT
+				held.step(held.by)
+			end
+		end)
+		local function mouse()
+			pcall(function()
+				(UserInputService :: any).OverrideMouseIconBehavior = if gamepad(UserInputService:GetLastInputType()) then Enum.OverrideMouseIconBehavior.ForceHide else Enum.OverrideMouseIconBehavior.ForceShow
+			end)
+		end
+		mouse()
+		on(UserInputService.LastInputTypeChanged, mouse)
+		host.changed(true)
+	end
+
+	self = {
+		Open = openAt,
+		Close = close,
+		Back = function() -- from the question to the page, else out of it
+			if asking and before then
+				show(before)
+			else
+				close()
+			end
+		end,
+		IsOpen = function()
+			return open
+		end,
+		Destroy = function()
+			close()
+			clip:Destroy()
+		end,
+	}
+	return self
+end
+
+return Hub
+end)()
+
+local Radial = (function()
+-- The old round menu of a gamepad's Start button.
+local UserInputService = game:GetService("UserInputService")
+
+
+local Radial = {}
+
+-- Clockwise from the top. run: nil if there is none of that now. now: what to say and show instead, under textures/ui
+type Slice = { name: string, run: () -> (() -> ())?, now: (() -> (string, string))? }
+type Radial = { Open: () -> (), Close: () -> (), IsOpen: () -> boolean, Destroy: () -> () }
+
+local SMALL, SMALL_AT = UDim2.fromOffset(102, 102), UDim2.new(0.5, -51, 0.5, -51)
+local LARGE, LARGE_AT = UDim2.fromOffset(408, 408), UDim2.new(0.5, -204, 0.5, -204)
+-- The picture of each slice, its icon and that one's place and size, and where the mouse counts
+local LOOKS: { { any } } = {
+	{ "Top", "Menu", UDim2.new(0.5, -26, 0, 18), UDim2.fromOffset(52, 41), UDim2.new(0.5, -75, 0, 0), UDim2.fromOffset(150, 100) },
+	{ "TopRight", "PlayerList", UDim2.new(1, -90, 0, 90), UDim2.fromOffset(52, 52), UDim2.new(1, -110, 0, 50), UDim2.fromOffset(108, 150) },
+	{ "BottomRight", "", UDim2.new(1, -112, 1, -169), UDim2.fromOffset(96, 96), UDim2.new(1, -120, 1, -200), UDim2.fromOffset(120, 150) },
+	{ "Bottom", "Leave", UDim2.new(0.5, -20, 1, -62), UDim2.fromOffset(55, 46), UDim2.new(0.5, -75, 1, -100), UDim2.fromOffset(150, 100) },
+	{ "BottomLeft", "Backpack", UDim2.new(0, 40, 1, -150), UDim2.fromOffset(44, 56), UDim2.fromOffset(0, 205), UDim2.fromOffset(110, 150) },
+	{ "TopLeft", "Chat", UDim2.fromOffset(35, 100), UDim2.fromOffset(56, 53), UDim2.fromOffset(0, 50), UDim2.fromOffset(110, 150) },
+}
+
+-- Which slice the stick points at, nil in the middle
+function Radial.At(stick: Vector3): number?
+	if Vector2.new(stick.X, stick.Y).Magnitude <= 0.8 then
+		return nil
+	end
+	return math.floor((math.deg(math.atan2(stick.X, stick.Y)) + 30) % 360 / 60) + 1
+end
+
+function Radial.New(root: Frame, xbox: boolean, slices: { Slice }): Radial
+	local wheel: any = nil
+	local parts: { any } = {}
+	local runs: { () -> () } = {}
+	local picked: number? = nil
+
+	local function pick(index: number?)
+		picked = if index and runs[index] then index else nil
+		for at, part in parts do
+			part.Selected.Visible, part.Label.Visible = at == picked, at == picked
+		end
+	end
+	local function close()
+		local old = wheel
+		if not old then
+			return
+		end
+		wheel = nil
+		Kit.Unbind("RadialKeys")
+		Kit.Unbind("RadialFreeze")
+		for _, part in parts do
+			part.Icon.Visible, part.Selected.Visible, part.Label.Visible = false, false, false
+			Kit.Tween(part, 0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { ImageTransparency = 1 })
+		end
+		Kit.Tween(old, 0.1, Enum.EasingStyle.Sine, Enum.EasingDirection.Out, { Size = SMALL, Position = SMALL_AT }).Completed:Once(function()
+			old:Destroy()
+		end)
+	end
+	local function press()
+		local run = if picked then runs[picked] else nil
+		if run then
+			close()
+			run()
+		end
+	end
+	local function open()
+		if wheel then
+			return
+		end
+		wheel = Kit.New("Frame", root, { Name = "Radial", Size = SMALL, Position = SMALL_AT, ZIndex = 8 })
+		parts, runs = {}, {}
+		for index, slice in slices do
+			local look, run = LOOKS[index], slice.run()
+			local title, icon = slice.name, `Settings/Radial/{look[2]}.png`
+			if slice.now then
+				title, icon = slice.now()
+			end
+			local part = Kit.New("ImageLabel", wheel, {
+				Name = slice.name, Size = UDim2.fromScale(1, 1), Image = Kit.Picture(`Settings/Radial/{if run then "" else "Empty"}{look[1]}.png`), ImageTransparency = 1,
+			})
+			Kit.New("ImageLabel", part, { Name = "Selected", Size = UDim2.fromScale(1, 1), Image = Kit.Picture(`Settings/Radial/{look[1]}Selected.png`), Visible = false })
+			Kit.New("ImageLabel", part, { Name = "Icon", Position = look[3], Size = look[4], Image = Kit.Picture(icon), ImageTransparency = if run then 0 else 1, ZIndex = 2 })
+			local label = Kit.New("ImageLabel", part, {
+				Name = "Label", Position = UDim2.new(0.5, -110, 0.5, -23), Size = UDim2.fromOffset(220, 54), Image = Kit.Picture("Settings/Radial/RadialLabel@2x.png"),
+				ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(24, 4, 130, 42), Visible = false, ZIndex = 3,
+			})
+			Kit.New("TextLabel", label, { Name = "Title", Text = title, Position = UDim2.fromOffset(0, -2), Size = UDim2.fromScale(1, 1), Font = Kit.Bold, TextSize = 36 })
+			local mouse = Kit.New("ImageButton", part, { Name = "Mouse", Position = look[5], Size = look[6], Selectable = false, ZIndex = 4 })
+			mouse.MouseEnter:Connect(function()
+				pick(index)
+			end)
+			mouse.MouseLeave:Connect(function()
+				if picked == index then
+					pick(nil)
+				end
+			end)
+			mouse.Activated:Connect(function()
+				pick(index)
+				press()
+			end)
+			parts[index] = part
+			if run then
+				runs[index] = run
+			end
+			Kit.Tween(part, 0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { ImageTransparency = 0 })
+		end
+		local size = if xbox then 90 else 60
+		local hint = Kit.New("ImageLabel", wheel, { Name = "Hint", Position = UDim2.new(1, 10, 1, 10), Size = UDim2.fromOffset(size, size), Image = Kit.Picture(`Settings/Help/BButtonDark{if xbox then "@2x" else ""}.png`) })
+		Kit.New("TextLabel", hint, { Name = "Back", Text = "Back", Position = UDim2.new(1, 10, 0.5, -12), Size = UDim2.fromOffset(43, 24), Font = Kit.Bold, TextSize = if xbox then 36 else 24, TextXAlignment = Enum.TextXAlignment.Left })
+		Kit.Tween(wheel, 0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out, { Size = LARGE, Position = LARGE_AT })
+		pick(nil)
+		Kit.Bind("RadialFreeze", 1, { Enum.UserInputType.Gamepad1 }, function()
+			return true
+		end)
+		Kit.Bind("RadialKeys", 2, { Enum.KeyCode.ButtonA, Enum.KeyCode.ButtonB, Enum.KeyCode.ButtonStart, Enum.KeyCode.Thumbstick1 }, function(began, input)
+			if input.KeyCode == Enum.KeyCode.Thumbstick1 then
+				local at = Radial.At(input.Position)
+				if at then -- let go, it stays where it was
+					pick(at)
+				end
+			elseif began and input.KeyCode == Enum.KeyCode.ButtonA then
+				press()
+			elseif began then
+				close()
+			end
+			return true
+		end)
+	end
+	local clicks = UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		if not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
+			close() -- next to it
+		end
+	end)
+	return {
+		Open = open,
+		Close = close,
+		IsOpen = function()
+			return wheel ~= nil
+		end,
+		Destroy = function()
+			clicks:Disconnect()
+			close()
+		end,
+	}
+end
+
+return Radial
+end)()
+
+local Classic = (function()
+-- Roblox's old UI in the game, instead of today's: the top bar, or what the Xbox had in its corner, and what these open.
+local ContextActionService: any = game:GetService("ContextActionService")
+local CoreGui = game:GetService("CoreGui")
+local GuiService: any = game:GetService("GuiService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local StarterGui: any = game:GetService("StarterGui")
+local TextChatService: any = game:GetService("TextChatService")
+local UserInputService = game:GetService("UserInputService")
+
+
+local Classic = {}
+
+Classic.Modes = { "Off", "PC 2016", "Xbox 2019" }
+local ORDER = 6 -- below the Xbox menu
+local TALL, COLUMN, NAME = 36, 75, 170 -- of the top bar
+local OFTEN = 0.25 -- seconds between two looks at the scores
+local DARK = Color3.fromRGB(31, 31, 31)
+local MUTED, LOUD = "VoiceChat/MicLight/Muted@3x.png", "VoiceChat/MicLight/Unmuted0@3x.png"
+local HURT = "rbxassetid://34854607"
+local COLORS = { { 0.1, Color3.fromRGB(255, 28, 0) }, { 0.5, Color3.fromRGB(250, 235, 0) }, { 0.8, Color3.fromRGB(27, 252, 107) } } :: { { any } }
+local TODAY = { { "TopBarApp", "TopBarApp" }, { "PlayerList" } } -- Roblox's own, in CoreGui
+
+type Menu = { IsOpen: () -> boolean, Close: () -> () } -- the Xbox menu
+
+-- If this executor lets us have Escape and Tab
+function Classic.Works(): boolean
+	return (pcall(function()
+		ContextActionService:UnbindCoreAction("OldUiProbe") -- a name that nothing has: this also runs while ours are in use
+	end))
+end
+-- The nearer a part of the bar's colors, the more of it
+function Classic.ColorOf(health: number): Color3
+	if health <= COLORS[1][1] then
+		return COLORS[1][2]
+	elseif health >= COLORS[3][1] then
+		return COLORS[3][2]
+	end
+	local sum, weights = Vector3.zero, 0
+	for _, one in COLORS do
+		local color: Color3, away = one[2], health - one[1]
+		if away == 0 then
+			return color
+		end
+		sum += Vector3.new(color.R, color.G, color.B) / away ^ 2
+		weights += 1 / away ^ 2
+	end
+	sum /= weights
+	return Color3.new(sum.X, sum.Y, sum.Z)
+end
+
+-- mode: one of Classic.Modes, but not "Off". Returns what takes it away again
+function Classic.Start(mode: string, menu: Menu): () -> ()
+	local xbox = mode == "Xbox 2019"
+	local me = Players.LocalPlayer :: Player
+	local gui = Kit.New("ScreenGui", nil, { Name = "OldRobloxUI", ResetOnSpawn = false, DisplayOrder = ORDER, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+	gui.Parent = if gethui then gethui() else CoreGui
+	local root = Kit.New("Frame", gui, { Name = "Root", Size = UDim2.fromScale(1, 1) })
+	local scale = Kit.New("UIScale", root, {})
+	local below = if xbox then 0 else TALL
+	local body = Kit.New("Frame", root, { Name = "Body", Position = UDim2.fromOffset(0, below), Size = UDim2.new(1, 0, 1, -below) }) -- all that isn't the bar
+	local connections: { RBXScriptConnection } = {}
+	local hidden: { [any]: boolean } = {} -- what of Roblox's was there
+	local listed = not xbox -- whether the user wants the leaderboard
+	local listening = false -- the gamepad is in it
+	local passing = false -- the next Escape is for Roblox
+	local unread, health = 0, nil :: number?
+	local hub: Hub.Hub
+	local list: Leaderboard.List
+	local radial: Radial.Radial
+	local refresh: () -> ()
+
+	local function on(signal: any, run: (...any) -> ())
+		table.insert(connections, (signal:Connect(run)))
+	end
+	local function core(name: string): boolean -- the game can switch parts off
+		local ok, enabled = pcall(function()
+			return StarterGui:GetCoreGuiEnabled((Enum.CoreGuiType :: any)[name])
+		end)
+		return not ok or enabled
+	end
+	local function send(key: Enum.KeyCode)
+		pcall(function()
+			local keys: any = game:GetService("VirtualInputManager" :: any)
+			keys:SendKeyEvent(true, key, false, game)
+			task.wait(0.05)
+			keys:SendKeyEvent(false, key, false, game)
+		end)
+	end
+	local function own()
+		passing = true
+		send(Enum.KeyCode.Escape)
+		task.wait(0.1)
+		passing = false
+	end
+	local function chatting(): boolean
+		local ok, active = pcall(function()
+			return StarterGui:GetCore("ChatActive")
+		end)
+		return ok and active == true
+	end
+	local function toggleChat()
+		pcall(function()
+			StarterGui:SetCore("ChatActive", not chatting())
+		end)
+		refresh()
+	end
+	-- Roblox's voice chat, nil if the user isn't in it
+	local function voice(): any
+		local ok, service = pcall(function()
+			local internal: any = game:GetService("VoiceChatInternal" :: any)
+			return if internal:GetGroupId() ~= "" then internal else nil
+		end)
+		return if ok then service else nil
+	end
+	local function muted(): boolean
+		local ok, off = pcall(function()
+			return voice():IsPublishPaused()
+		end)
+		return not ok or off
+	end
+	local function toggleVoice()
+		pcall(function()
+			voice():PublishPause(not muted())
+		end)
+		refresh()
+	end
+	local function toggleBackpack()
+		send(Enum.KeyCode.Backquote)
+		refresh()
+	end
+	local function listen(to: boolean)
+		if to ~= listening then
+			listening = to
+			if to then
+				Kit.Bind("ListFreeze", 1, { Enum.UserInputType.Gamepad1 }, function()
+					return true
+				end)
+				Kit.Bind("List", 2, { Enum.KeyCode.ButtonB, Enum.KeyCode.ButtonStart }, function(began)
+					if began and not list.Back() then
+						listed = false
+						refresh()
+					end
+					return true
+				end)
+			else
+				Kit.Unbind("List")
+				Kit.Unbind("ListFreeze")
+			end
+		end
+		list.Focus(to)
+	end
+	local function toggleList()
+		listed = not listed
+		refresh()
+	end
+	local function toggleHub()
+		if hub.IsOpen() then
+			hub.Close()
+		else
+			hub.Open()
+		end
+	end
+
+	-- --- the bar, or the corner ---
+	local bar = Kit.New("Frame", root, {
+		Name = "TopBar", BackgroundColor3 = DARK, ZIndex = 10, Active = not xbox,
+		Position = if xbox then UDim2.new(1, -360, 0, 10) else UDim2.new(), Size = if xbox then UDim2.fromOffset(350, 100) else UDim2.new(1, 0, 0, TALL),
+	})
+	local icons: { [string]: any } = {}
+	local fill: any, holder: any, shade: any, counter: any, who: any, name: any, stats: any, stat: any
+	if xbox then
+		holder = Kit.New("Frame", bar, { Name = "Health", Position = UDim2.fromOffset(92, 0), Size = UDim2.new(1, -86, 0, 50), BackgroundColor3 = Color3.new(), BackgroundTransparency = 0.5 })
+		fill = Kit.New("Frame", Kit.New("Frame", holder, { Name = "Inside", Position = UDim2.fromOffset(5, 5), Size = UDim2.new(1, -10, 1, -10) }), { Name = "Fill", BackgroundTransparency = 0 })
+		Kit.New("TextLabel", holder, { Name = "Text", Text = "Health", Position = UDim2.fromOffset(-100, 0), Size = UDim2.fromOffset(98, 50), TextSize = 36, BackgroundColor3 = Color3.new(), BackgroundTransparency = 0.5 })
+		stat = Kit.New("Frame", bar, { Name = "Stat", Size = UDim2.new(1, 0, 0, 36) })
+		for index, part in { "Name", "Value" } do
+			Kit.New("TextLabel", stat, {
+				Name = `Stat{part}`, Position = UDim2.fromScale((index - 1) / 2, 0), Size = UDim2.new(0.5, 0, 0, 36), TextSize = 36, ClipsDescendants = true,
+				TextStrokeColor3 = Color3.fromRGB(104, 104, 104), TextStrokeTransparency = 0, TextXAlignment = if index == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Right,
+			})
+		end
+	else
+		shade = Kit.New("ImageLabel", bar, { Name = "Shadow", Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 3), Image = Kit.Picture("TopBar/dropshadow.png"), Visible = false })
+		local function icon(id: string, picture: string, down: string, size: Vector2, up: number, run: () -> ())
+			local new = Kit.New("ImageButton", bar, { Name = id, Size = UDim2.new(0, 50, 0, TALL), Selectable = false })
+			local image = Kit.New("ImageLabel", new, { Name = "Icon", Position = UDim2.new(0.5, -size.X // 2, 0.5, up), Size = UDim2.fromOffset(size.X, size.Y) })
+			new.Activated:Connect(run)
+			icons[id] = { button = new, image = image, up = Kit.Picture(picture), down = Kit.Picture(down) }
+		end
+		icon("Settings", "Menu/Hamburger.png", "Menu/HamburgerDown.png", Vector2.new(32, 25), -12, toggleHub)
+		icon("Chat", "Chat/Chat.png", "Chat/ChatDown.png", Vector2.new(28, 27), -13, toggleChat)
+		icon("Backpack", "Backpack/Backpack.png", "Backpack/Backpack_Down.png", Vector2.new(22, 28), -14, toggleBackpack)
+		icon("Voice", MUTED, LOUD, Vector2.new(48, 48), -24, toggleVoice)
+		counter = Kit.New("ImageLabel", icons.Chat.image, { Name = "Counter", Position = UDim2.new(1, -12, 0, -4), Size = UDim2.fromOffset(18, 18), Image = Kit.Picture("Chat/MessageCounter.png"), Visible = false })
+		Kit.New("TextLabel", counter, { Name = "Count", Position = UDim2.new(0.5, -7, 0.5, -7), Size = UDim2.fromOffset(13, 9), Font = Kit.Bold, TextSize = 14 })
+		who = Kit.New("TextButton", bar, { Name = "Who", Size = UDim2.new(0, NAME, 1, 0), Selectable = false })
+		name = Kit.New("TextLabel", who, { Name = "Username", Text = me.Name, Position = UDim2.fromOffset(7, 0), Font = Kit.Bold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left })
+		holder = Kit.New("Frame", who, { Name = "Health", Position = UDim2.new(0, 7, 1, -9), Size = UDim2.new(1, -14, 0, 3), BackgroundColor3 = Color3.fromRGB(228, 236, 246), BackgroundTransparency = 0 })
+		fill = Kit.New("Frame", holder, { Name = "Fill", BackgroundTransparency = 0 })
+		stats = Kit.New("TextButton", bar, { Name = "Stats", Selectable = false })
+		who.Activated:Connect(toggleList)
+		stats.Activated:Connect(toggleList)
+	end
+	local overlay = Kit.New("ImageLabel", root, { Name = "Hurt", Image = HURT, Visible = false, ZIndex = -1 })
+	local fading: Tween? = nil
+	local function hurt()
+		if fading then
+			fading:Cancel()
+		end
+		overlay.Position, overlay.Size, overlay.Visible = UDim2.new(), UDim2.fromScale(1, 1), true
+		local new = Kit.Tween(overlay, 10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { Position = UDim2.fromScale(-10, -10), Size = UDim2.fromScale(20, 20) })
+		fading = new
+		new.Completed:Once(function(state)
+			if state == Enum.PlaybackState.Completed then
+				overlay.Visible = false
+			end
+		end)
+	end
+	local function showHealth()
+		local human = me.Character and me.Character:FindFirstChildOfClass("Humanoid")
+		if not human then
+			health = nil
+			return
+		end
+		local now, most = human.Health, human.MaxHealth
+		if now ~= health then
+			local part = if most > 0 then math.clamp(now / most, 0, 1) else 0
+			fill.Size, fill.BackgroundColor3 = UDim2.fromScale(part, 1), Classic.ColorOf(part)
+			if health and health - now >= most * 0.05 and now ~= most and holder.Visible then
+				hurt()
+			end
+			health = now
+		end
+	end
+
+	-- --- what it opens ---
+	hub = Hub.New({
+		root = body, xbox = xbox, own = own,
+		height = function()
+			return body.AbsoluteSize.Y / scale.Scale
+		end,
+		changed = function()
+			refresh()
+		end,
+	})
+	list = Leaderboard.New(body, xbox, function(run)
+		listed = listed and not xbox -- there it is in front of Roblox's questions
+		listen(false)
+		refresh()
+		run()
+	end, function()
+		if xbox then -- its menu had no page for that
+			own()
+		else
+			hub.Open("Report")
+		end
+	end)
+	local chat = Chat.Start(below)
+	local function slice(title: string, there: () -> boolean, run: () -> ()): Radial.Slice
+		return { name = title, run = function()
+			return if there() then run else nil
+		end }
+	end
+	local function always()
+		return true
+	end
+	radial = Radial.New(body, xbox, {
+		slice("Settings", always, function()
+			hub.Open()
+		end),
+		slice("Player List", function()
+			return core("PlayerList")
+		end, function()
+			listed = true
+			refresh()
+			listen(true)
+		end),
+		{ -- here were the notifications: Roblox has no list of them in the game any more
+			name = "Microphone",
+			run = function()
+				return if voice() then toggleVoice else nil
+			end,
+			now = function()
+				return if muted() then "Unmute Mic" else "Mute Mic", if muted() then MUTED else LOUD
+			end,
+		},
+		slice("Leave Game", always, function()
+			hub.Open("Leave")
+		end),
+		slice("Backpack", function()
+			return core("Backpack")
+		end, toggleBackpack),
+		slice("Chat", function()
+			return core("Chat")
+		end, toggleChat),
+	})
+
+	function refresh()
+		-- As large as on a TV
+		scale.Scale = if xbox then math.max(gui.AbsoluteSize.Y / 1080, 0.1) else 1
+		chat.Update()
+		root.Size = UDim2.fromScale(1 / scale.Scale, 1 / scale.Scale)
+		body:SetAttribute("Scale", scale.Scale)
+		local opened = hub.IsOpen()
+		if menu.IsOpen() then
+			hub.Close()
+			radial.Close()
+		end
+		local scores = core("PlayerList")
+		local board = Leaderboard.Read()
+		local seen = listed and scores and not opened
+		if seen then
+			list.Update(board)
+		end
+		list.Show(seen)
+		if listening then
+			listen(seen)
+		end
+		local mine: { [string]: any } = {}
+		for _, group in board.groups do
+			for _, entry in group.entries do
+				if entry.player == me then
+					mine = entry.values
+				end
+			end
+		end
+		holder.Visible = core("Health")
+		if xbox then
+			local first = board.stats[1]
+			stat.Visible, stat.Position = first ~= nil and scores, UDim2.fromOffset(0, if holder.Visible then 54 else 0)
+			if first then
+				stat.StatName.Text, stat.StatValue.Text = ` {first}:`, if mine[first] == nil then "" else tostring(mine[first])
+			end
+			return
+		end
+		local see = 0.5
+		pcall(function()
+			see = (me :: any).PlayerGui:GetTopbarTransparency()
+		end)
+		bar.BackgroundTransparency, shade.Visible = if opened then 0 else see, opened
+		local active = chatting()
+		if active then
+			unread = 0
+		end
+		counter.Visible, counter.Count.Text = unread > 0, if unread < 100 then tostring(unread) else "!"
+		local pack: any = CoreGui:FindFirstChild("RobloxGui")
+		pack = pack and pack:FindFirstChild("Backpack")
+		pack = pack and pack:FindFirstChild("Inventory")
+		local x = 0
+		for _, one in { { "Settings", true, opened }, { "Chat", core("Chat"), active }, { "Backpack", core("Backpack"), pack ~= nil and pack.Visible }, { "Voice", voice() ~= nil, not muted() } } :: { { any } } do
+			local icon = icons[one[1]]
+			icon.button.Visible, icon.button.Position = one[2], UDim2.fromOffset(x, 0)
+			icon.image.Image = if one[3] then icon.down else icon.up
+			x += if one[2] then 50 else 0
+		end
+		local count = if scores then #board.stats else 0
+		local wide = count * (COLUMN + 2)
+		stats.Position, stats.Size = UDim2.new(1, -wide, 0, 0), UDim2.new(0, wide, 1, 0)
+		who.Position, who.Visible = UDim2.new(1, -wide - NAME, 0, 0), scores or holder.Visible
+		name.Size = if holder.Visible then UDim2.new(1, -14, 0, 22) else UDim2.new(1, -14, 1, 0)
+		name.TextYAlignment = if holder.Visible then Enum.TextYAlignment.Bottom else Enum.TextYAlignment.Center
+		for index = 1, 4 do
+			local column = stats:FindFirstChild(`Column{index}`)
+			if index > count then
+				if column then
+					column:Destroy()
+				end
+				continue
+			end
+			if not column then
+				column = Kit.New("Frame", stats, { Name = `Column{index}`, Position = UDim2.fromOffset(2 + (COLUMN + 2) * (index - 1), 0), Size = UDim2.new(0, COLUMN, 1, 0) })
+				Kit.New("TextLabel", column, { Name = "Title", Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 10), TextSize = 14 })
+				Kit.New("TextLabel", column, { Name = "Score", Position = UDim2.fromOffset(0, 19), Size = UDim2.new(1, 0, 0, 10), TextSize = 14, Font = Kit.Bold })
+			end
+			local title = board.stats[index]
+			column.Title.Text, column.Score.Text = title, if mine[title] == nil then "" else Leaderboard.Format(mine[title])
+		end
+	end
+
+	-- --- Roblox's own, and the keys ---
+	local function hide()
+		for _, path in TODAY do
+			local object: any = CoreGui
+			for _, step in path do
+				object = object and object:FindFirstChild(step)
+			end
+			if object and object:IsA("ScreenGui") and object.Enabled then -- also if Roblox shows it again
+				hidden[object] = true
+				object.Enabled = false
+			end
+		end
+	end
+	local taken = false
+	Kit.Bind("Main", 0, { Enum.KeyCode.Escape, Enum.KeyCode.Tab, Enum.KeyCode.ButtonStart }, function(began, input)
+		if not began then
+			return taken
+		end
+		local key = input.KeyCode
+		local shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+		taken = not passing and not GuiService.MenuIsOpen
+		if not taken then
+			return false
+		elseif menu.IsOpen() then
+			taken = key ~= Enum.KeyCode.Tab
+			if taken then
+				menu.Close()
+			end
+			if key == Enum.KeyCode.ButtonStart then
+				radial.Open()
+			end
+		elseif key == Enum.KeyCode.Tab then
+			taken = core("PlayerList")
+			if taken then
+				toggleList()
+			end
+		elseif key == Enum.KeyCode.Escape and shift then
+			taken = false
+		elseif hub.IsOpen() then
+			hub.Back()
+		elseif xbox and listed then
+			toggleList()
+		elseif key == Enum.KeyCode.Escape then
+			radial.Close()
+			hub.Open()
+		else
+			radial.Open()
+		end
+		return taken
+	end)
+	on(GuiService.MenuOpened, function()
+		hub.Close()
+		radial.Close()
+		listen(false)
+	end)
+	pcall(function() -- not in games with the old chat
+		on(TextChatService.MessageReceived, function()
+			unread += 1
+		end)
+	end)
+	local waited = 0
+	on(RunService.Heartbeat, function(seconds: number)
+		hide()
+		showHealth()
+		waited += seconds
+		if waited >= OFTEN then
+			waited = 0
+			refresh()
+		end
+	end)
+	hide()
+	refresh()
+
+	return function()
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		Kit.Unbind("Main")
+		listen(false)
+		radial.Destroy()
+		hub.Destroy()
+		list.Destroy()
+		chat.Destroy()
+		gui:Destroy()
+		for object in hidden do
+			object.Enabled = true
+		end
+	end
+end
+
+return Classic
+end)()
+
 local Console = (function()
 -- Roblox's main menu as it was on the Xbox One in 2019: home, games, friends and the avatar editor, in a window.
 -- Drawn for a screen of 1920 x 1080 and scaled to the window. It has its own colors, whatever the theme.
@@ -1109,6 +3358,8 @@ type Context = App & {
 	setSounds: (percent: number) -> (),
 	mute: () -> boolean, -- the game, while the menu is open
 	setMute: (on: boolean) -> (),
+	classic: () -> string?, -- one of Classic.Modes. nil: this executor can't
+	setClassic: (mode: string) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -1170,6 +3421,7 @@ local BACKGROUNDS: { { name: string, about: string, there: () -> boolean } } = {
 		return true
 	end },
 }
+local CLASSIC = { "The game keeps the UI of today", "The old top bar, settings and leaderboard", "The same as on the TV: larger, without the bar" } -- about Classic.Modes
 local SHADE = 0.25 -- how much of the game comes through
 
 -- The app's sounds, by what the panel calls them
@@ -3085,26 +5337,31 @@ function Console.New(context: Context): Console
 				new.BackgroundTransparency = if on then 0.5 else 0.75
 			end)
 		end
-		local behind, state = box("Background")
-		local whole = button(behind, "Background", 0, 0, 394, 612)
-		whole.BackgroundTransparency = 1
-		state.Name, state.TextSize = "State", 72
-		local about = text(behind, "", 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
-		local function sayBackground()
-			local now = BACKGROUNDS[backgroundOf()]
-			state.Text, about.Text = now.name, now.about
+		-- Each press takes the next one. say: which it is, and more about it
+		local function choice(name: string, say: () -> (string, string), after: () -> ())
+			local new, state = box(name)
+			local whole = button(new, name, 0, 0, 394, 612)
+			whole.BackgroundTransparency = 1
+			state.Name, state.TextSize = "State", 72
+			local about = text(new, "", 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
+			state.Text, about.Text = say()
+			pressable(whole, 0, function()
+				after()
+				state.Text, about.Text = say()
+			end, function(on)
+				new.BackgroundTransparency = if on then 0.5 else 0.75
+			end)
 		end
-		sayBackground()
-		pressable(whole, 0, function() -- the next one that is there
+		choice("Background", function()
+			local now = BACKGROUNDS[backgroundOf()]
+			return now.name, now.about
+		end, function() -- the next one that is there
 			local index = backgroundOf()
 			repeat
 				index = index % #BACKGROUNDS + 1
 			until BACKGROUNDS[index].there()
 			context.setBackground(BACKGROUNDS[index].name)
 			paintWorld()
-			sayBackground()
-		end, function(on)
-			behind.BackgroundTransparency = if on then 0.5 else 0.75
 		end)
 		local function volume(name: string, get: () -> number, set: (percent: number) -> ())
 			local new, amount = box(name)
@@ -3119,6 +5376,17 @@ function Console.New(context: Context): Console
 			volume("Sounds", context.sounds, context.setSounds)
 		end
 		switch("Mute game", "Only the menu makes sounds while it is open", context.mute, context.setMute)
+		if context.classic() then
+			local function modeOf(): number
+				return table.find(Classic.Modes, context.classic() or "") or 1
+			end
+			choice("Old Roblox UI", function()
+				local index = modeOf()
+				return Classic.Modes[index], CLASSIC[index]
+			end, function()
+				context.setClassic(Classic.Modes[modeOf() % #Classic.Modes + 1])
+			end)
+		end
 		if context.auto() ~= nil then
 			switch("Autoload", "Also runs in the next game, when you go there from this one", function()
 				return context.auto() == true
@@ -5340,7 +7608,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.5.1"
+Menu.Version = "2.6.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -5379,7 +7647,19 @@ function Menu.Start(quietly: boolean?): Window.Window
 			end)
 		end
 	end
-	local window = Window.New(saved, save, function(app)
+	local window: Window.Window
+	local stopClassic: (() -> ())? = nil
+	local function showClassic()
+		local stop = stopClassic
+		stopClassic = nil
+		if stop then
+			stop()
+		end
+		if saved.classic ~= "Off" and table.find(Classic.Modes, saved.classic) and Classic.Works() then
+			stopClassic = Classic.Start(saved.classic, window)
+		end
+	end
+	window = Window.New(saved, save, function(app)
 		local context: any = table.clone(app :: any)
 		context.visited = saved.visited
 		context.background = function()
@@ -5417,6 +7697,14 @@ function Menu.Start(quietly: boolean?): Window.Window
 			saved.mute = on
 			save()
 		end
+		context.classic = function(): string?
+			return if Classic.Works() then saved.classic else nil
+		end
+		context.setClassic = function(mode: string)
+			saved.classic = mode
+			save()
+			showClassic()
+		end
 		context.shortcut = function()
 			return saved.key, saved.pad
 		end
@@ -5430,10 +7718,15 @@ function Menu.Start(quietly: boolean?): Window.Window
 			if teleports then
 				teleports:Disconnect()
 			end
+			local stop = stopClassic
+			if stop then
+				stop()
+			end
 			destroy()
 		end
 		return ui
 	end)
+	showClassic()
 	if not quietly or (saved.key == "None" and saved.pad == "None") then
 		window.Open()
 	end

@@ -2,6 +2,7 @@
 -- Roblox's main menu of the Xbox One, by itself.
 local Players = game:GetService("Players")
 
+local Classic = require("./Classic")
 local Console = require("./Console")
 local Files = require("./Files")
 local Games = require("./Games")
@@ -9,7 +10,7 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.5.1"
+Menu.Version = "2.6.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -48,7 +49,19 @@ function Menu.Start(quietly: boolean?): Window.Window
 			end)
 		end
 	end
-	local window = Window.New(saved, save, function(app)
+	local window: Window.Window
+	local stopClassic: (() -> ())? = nil
+	local function showClassic()
+		local stop = stopClassic
+		stopClassic = nil
+		if stop then
+			stop()
+		end
+		if saved.classic ~= "Off" and table.find(Classic.Modes, saved.classic) and Classic.Works() then
+			stopClassic = Classic.Start(saved.classic, window)
+		end
+	end
+	window = Window.New(saved, save, function(app)
 		local context: any = table.clone(app :: any)
 		context.visited = saved.visited
 		context.background = function()
@@ -86,6 +99,14 @@ function Menu.Start(quietly: boolean?): Window.Window
 			saved.mute = on
 			save()
 		end
+		context.classic = function(): string?
+			return if Classic.Works() then saved.classic else nil
+		end
+		context.setClassic = function(mode: string)
+			saved.classic = mode
+			save()
+			showClassic()
+		end
 		context.shortcut = function()
 			return saved.key, saved.pad
 		end
@@ -99,10 +120,15 @@ function Menu.Start(quietly: boolean?): Window.Window
 			if teleports then
 				teleports:Disconnect()
 			end
+			local stop = stopClassic
+			if stop then
+				stop()
+			end
 			destroy()
 		end
 		return ui
 	end)
+	showClassic()
 	if not quietly or (saved.key == "None" and saved.pad == "None") then
 		window.Open()
 	end

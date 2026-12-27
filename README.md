@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.5.1/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.6.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -24,6 +24,13 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
 - To choose another shortcut, press "Settings" at the bottom of Home, then "Shortcut", then a key, or at least two gamepad buttons together. Backspace turns it off. Then run the line again to open the menu.
 - "Background" in the settings is what is behind the pages. Press it for the next one: "Blurred" (the moving worlds as on the Xbox), "Sharp" (the same worlds in 3D, slower), "Picture" (stands still) or "Game" (the game you are in, darker). The first two need the files below.
 - "Mute game" in the settings makes the game quiet while the menu is open, so that you only hear the menu. The game fades back in when you close it. Roblox's own menu and, in some games, voice chat can still be heard.
+- "Old Roblox UI" in the settings brings back what Roblox had inside its games, instead of today's top bar and leaderboard. It stays there while the menu is closed. Press it for the next one:
+  - "PC 2016": the top bar with the hamburger, the chat, the backpack, your health and your scores, the leaderboard at the right, and the old settings.
+  - "Xbox 2019": the same for a TV. Everything is larger, your health is in the corner, there is no bar, and the leaderboard opens in the middle.
+
+  With both, Roblox's chat gets the look of late 2016: the old tabs, font and sizes, "[Name]:" and the grey bar to type in. Its buttons for emojis and the microphone, and its menu with three dots, are hidden meanwhile. The bubbles above the characters look like the old ones too. It is still Roblox's own chat, so its tabs "Here" (this server), "Global" (other servers) and "Friends" (your private chats) work as before. Some games have no "Global", and Roblox decides who gets the tabs.
+
+  Escape opens the old settings, and Tab the leaderboard. On a gamepad, Start opens the old round menu with both. Press a player in the leaderboard, or A on one, for a friend request, blocking or reporting. "Gamepad Sensitivity" in the settings is new: the old menu had only one for the mouse. Shift + Escape opens Roblox's own menu. That one is still needed to report somebody and to record videos. If you are in the game's voice chat, a microphone in the bar and in the round menu mutes and unmutes you. It needs an executor that can use Roblox's own keys: in others, this box isn't there.
 - "Autoload" in the settings runs the menu again in the next game, when you go there from a game it runs in: with "Play" or "Join", or when the game sends you to another place. There it stays closed until you press the shortcut. It needs an executor with `queue_on_teleport`. For the games you start from Roblox itself, put this into the executor's folder for scripts that run by themselves, often called `autoexec`:
 
   ```lua
@@ -52,6 +59,7 @@ They belong to Roblox and aren't in here. Without them there are simple pictures
 - `City.rbxm`, `Space.rbxm`, `Volcano.rbxm`: the moving worlds, with their terrain as `.mesh` files and their skies as `.jpg`. `src/Scenery.luau` says which attributes make them move.
 - `blur-1.jpg` to `blur-65.jpg`: a recording of these worlds, blurred as they were on the Xbox. It takes far less of the computer than the worlds. `Scenery.Film` in `src/Scenery.luau` says how it is laid out.
 - `room.rbxm`: the room of the avatar editor
+- `ui/NAME.png`: the few pictures of the old UI in the game that Roblox has changed since, under their old paths in `textures/ui`. Without them it takes those of today.
 - `music.ogg`, and the sounds: `ButtonPress.mp3` and the others in `EFFECTS` in `src/Console.luau`
 
 With these files, "Settings" at the bottom of Home also sets how loud the music and the sounds are. The music fades in and out as the menu opens and closes. The worlds stand still with "Reduce Motion" in Roblox's own settings.
@@ -72,6 +80,12 @@ With these files, "Settings" at the bottom of Home also sets how loud the music 
 | `Cursor.luau` | shows the mouse in games that hide it |
 | `Console.luau` | the pages |
 | `Avatar.luau` | what the avatar wears, for the editor |
+| `Chat.luau` | the look of 2016 for Roblox's own chat |
+| `Classic.luau` | the old UI in the game: its top bar and keys, and what these open |
+| `Hub.luau` | its settings, help and players, leaving and resetting |
+| `Leaderboard.luau` | its list of the players |
+| `Radial.luau` | its round menu for gamepads |
+| `Kit.luau` | what these four share |
 | `Games.luau` | lists of games, friends, joining |
 | `Scenery.luau` | the moving worlds |
 | `Hush.luau` | makes the game quiet |

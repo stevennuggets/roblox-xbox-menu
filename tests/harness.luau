@@ -14,6 +14,10 @@ local function signal()
 			handlers[fn] = true
 			return { Disconnect = function() handlers[fn] = nil end }
 		end,
+		Once = function(_, fn)
+			local function run(...) handlers[run] = nil fn(...) end
+			handlers[run] = true
+		end,
 		Fire = function(_, ...)
 			for fn in table.clone(handlers) do task.spawn(fn, ...) end
 		end,
@@ -25,7 +29,7 @@ local function signal()
 	}
 end
 
-local EVENTS = { "Activated", "MouseEnter", "MouseLeave", "SelectionGained", "SelectionLost", "InputBegan", "Focused", "FocusLost", "Destroying" }
+local EVENTS = { "Activated", "MouseEnter", "MouseLeave", "SelectionGained", "SelectionLost", "InputBegan", "Focused", "FocusLost", "Destroying", "DescendantAdded", "DescendantRemoving" }
 local methods = {}
 local played = {} -- sounds: name, id, volume
 local loudness = {} -- by SoundId: the sounds that load
@@ -48,6 +52,12 @@ function methods.FindFirstChild(self, name, deep)
 	end
 	return nil
 end
+function methods.FindFirstAncestor(self, name)
+	local at = self.parent
+	while at and at.Name ~= name do at = at.Parent end
+	return at
+end
+function methods.IsPropertyModified() return true end
 function methods.IsDescendantOf(self, other)
 	local at = self.parent
 	while at do
@@ -134,7 +144,10 @@ local function newInstance(class)
 			if key == "AbsoluteSize" and (state.real.Name == "Root" or class == "CanvasGroup") and state.parent then return state.parent.AbsoluteSize end
 			if key == "AbsoluteSize" and class == "SurfaceGui" then return state.real.CanvasSize end
 			if key == "AbsoluteSize" then return if whole then roblox.Vector2.new(1000, 700) else roblox.Vector2.new(200, 20) end
-			return state.events[key] or state.real[key]
+			if state.events[key] then return state.events[key] end
+			local ok, value = pcall(function() return state.real[key] end)
+			if ok then return value end
+			return methods.FindFirstChild(state, key) or error(value, 2) -- a child by its name
 		end,
 		__newindex = function(_, key, value)
 			if key == "Parent" then
@@ -146,7 +159,7 @@ local function newInstance(class)
 				if value then table.insert(states[value].children, state.proxy) end
 				return
 			end
-			if key == "Adornee" or key == "CurrentCamera" or key == "SoundGroup" or key == "SourceInstance" or key == "TargetInstance" then
+			if key == "Adornee" or key == "CurrentCamera" or key == "SoundGroup" or key == "SourceInstance" or key == "TargetInstance" or key == "SelectionImageObject" or string.sub(key, 1, 13) == "NextSelection" then
 				state.fake[key] = value
 				if state.changed[key] then task.defer(function() state.changed[key]:Fire() end) end
 				return
@@ -191,6 +204,7 @@ function run_.BindToRenderStep(self, name, _, fn) assert(not self.steps[name], n
 function run_.UnbindFromRenderStep(self, name) self.steps[name]:Disconnect() self.steps[name] = nil end
 local chat = { IsFocused = false, changed = signal(), sent = {}, status = "Success" } -- Roblox's own chat box
 function chat.GetPropertyChangedSignal() return chat.changed end
+function chat.IsPropertyModified() return true end
 chat.TargetTextChannel = { SendAsync = function(_, text) table.insert(chat.sent, text) return { Status = { Name = chat.status } } end }
 local world = newInstance("Folder") -- the game's own things, for the tests that need some
 local services = {
@@ -214,10 +228,12 @@ local services = {
 		JSONDecode = function(_, text) return serde.decode("json", text) end,
 	},
 	TeleportService = {}, -- the tests that use these replace them
-	AvatarEditorService = {}, SocialService = {},
+	AvatarEditorService = {}, SocialService = {}, CaptureService = {}, StarterGui = {}, Teams = {},
 	ContextActionService = {
 		BindActionAtPriority = function(_, name, fn, _, _, ...) bound[name] = { fn = fn, keys = { ... } } end,
 		UnbindAction = function(_, name) bound[name] = nil end,
+		BindCoreActionAtPriority = function(_, name, fn, _, priority, ...) bound[name] = { fn = fn, keys = { ... }, priority = priority } end,
+		UnbindCoreAction = function(_, name) bound[name] = nil end,
 	},
 	TweenService = {
 		Create = function(_, target, _, goal)
@@ -256,7 +272,7 @@ env = {
 		return nil, tostring(result)
 	end,
 	Instance = { new = newInstance },
-	Enum = Enum, UDim = roblox.UDim, UDim2 = roblox.UDim2, Vector2 = roblox.Vector2, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, ColorSequence = roblox.ColorSequence, ColorSequenceKeypoint = roblox.ColorSequenceKeypoint, NumberRange = roblox.NumberRange, NumberSequence = roblox.NumberSequence, NumberSequenceKeypoint = roblox.NumberSequenceKeypoint,
+	Enum = Enum, Font = roblox.Font, UDim = roblox.UDim, UDim2 = roblox.UDim2, Vector2 = roblox.Vector2, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, ColorSequence = roblox.ColorSequence, ColorSequenceKeypoint = roblox.ColorSequenceKeypoint, NumberRange = roblox.NumberRange, NumberSequence = roblox.NumberSequence, NumberSequenceKeypoint = roblox.NumberSequenceKeypoint,
 	typeof = roblox.typeof or typeof,
 	-- Lune has no TweenInfo
 	TweenInfo = { new = function(...) return { ... } end },
