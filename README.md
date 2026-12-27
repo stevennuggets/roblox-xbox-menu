@@ -13,15 +13,21 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.2.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.3.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
-`Start` returns a table with the functions `Open`, `Close`, `Toggle`, `IsOpen` and `Destroy`. Up to v1.1.0 this was a part of a [drawer-ui](https://github.com/stevennuggets/roblox-drawer-ui) window, with `Menu.AddTo(Window)`. That is gone.
+`Start(true)` keeps it closed until the shortcut is pressed. `Start` returns a table with the functions `Open`, `Close`, `Toggle`, `IsOpen` and `Destroy`. Up to v1.1.0 this was a part of a [drawer-ui](https://github.com/stevennuggets/roblox-drawer-ui) window, with `Menu.AddTo(Window)`. That is gone.
 
 The × in the corner closes it too, and so does opening Roblox's own menu. While Roblox asks you something, the menu goes behind that. On a screen that isn't 16:9, the pages are in the middle. On a gamepad, the shoulder buttons switch its tabs, B goes back, the right stick moves the slider with the focus, scrolls, or turns the avatar, and X and Y do what the bottom of the page says. These two can be clicked as well.
 
 - To choose another shortcut, press "Settings" at the bottom of Home, then "Shortcut", then a key, or at least two gamepad buttons together. Backspace turns it off. Then run the line again to open the menu.
+- "Autoload" in the settings runs the menu again in the next game, when you go there from a game it runs in: with "Play" or "Join", or when the game sends you to another place. There it stays closed until you press the shortcut. It needs an executor with `queue_on_teleport`. For the games you start from Roblox itself, put this into the executor's folder for scripts that run by themselves, often called `autoexec`:
+
+  ```lua
+  if not game:IsLoaded() then game.Loaded:Wait() end
+  loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua"))().Start(true)
+  ```
 - In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
 - With a gamepad or in VR, a keyboard opens to search. On a gamepad, X is Backspace, Y space, the left trigger Shift, the right one Enter, LB and RB move the cursor, and B closes it. In VR, point at a key and pull the trigger or press A. The bar below the keyboard moves it. "Paste" needs an executor with `getclipboard`: in others, that key is called Clear and empties the text.
 - "Play" and "Join" leave the game for another one. Some games don't allow that. Then the link to the game is copied.

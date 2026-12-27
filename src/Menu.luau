@@ -1,5 +1,7 @@
 --!strict
 -- Roblox's main menu of the Xbox One, by itself.
+local Players = game:GetService("Players")
+
 local Console = require("./Console")
 local Files = require("./Files")
 local Games = require("./Games")
@@ -7,11 +9,31 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.2.0"
+Menu.Version = "2.3.0"
+
+-- The executor runs it after a teleport to another game. nil if it can't
+local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
+local AGAIN = [[
+if not game:IsLoaded() then game.Loaded:Wait() end
+loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua"))().Start(true)]]
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
-function Menu.Start(): Window.Window
+-- quietly: stays closed until the shortcut is pressed, if there is one
+function Menu.Start(quietly: boolean?): Window.Window
 	local saved = Files.Load()
+	local teleports: RBXScriptConnection? = nil
+	local queued = false
+	local run = queue
+	if run then
+		teleports = (Players.LocalPlayer :: Player).OnTeleport:Connect(function(state)
+			-- Only now, and once: this fires several times, and what is queued can't be taken back
+			if saved.auto and not queued and state ~= Enum.TeleportState.Failed then
+				queued = true
+				Files.Save(saved) -- what was changed just now, too
+				run(AGAIN)
+			end
+		end)
+	end
 	local waiting = false
 	local function save()
 		if not waiting then -- a slider changes it many times a second
@@ -30,6 +52,13 @@ function Menu.Start(): Window.Window
 		end
 		context.setMoving = function(on: boolean)
 			saved.still = not on
+			save()
+		end
+		context.auto = function(): boolean?
+			return if queue then saved.auto else nil
+		end
+		context.setAuto = function(on: boolean)
+			saved.auto = on
 			save()
 		end
 		context.music = function()
@@ -53,9 +82,19 @@ function Menu.Start(): Window.Window
 			saved.key, saved.pad = key, pad
 			save()
 		end
-		return Console.New(context)
+		local ui = Console.New(context)
+		local destroy = ui.Destroy
+		ui.Destroy = function()
+			if teleports then
+				teleports:Disconnect()
+			end
+			destroy()
+		end
+		return ui
 	end)
-	window.Open()
+	if not quietly or (saved.key == "None" and saved.pad == "None") then
+		window.Open()
+	end
 	task.spawn(function() -- for "Recently Played"
 		local ok, found = pcall(Games.Details, game.GameId)
 		if ok then

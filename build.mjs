@@ -16,5 +16,5 @@ writeFileSync('dist/XboxMenu.lua', `-- Generated from src/ by build.mjs, don't e
 
 const version = read('src/Menu.luau').match(/Version = "([\d.]+)"/)[1];
 for (const file of ['README.md', 'example.lua']) {
-  writeFileSync(file, read(file).replace(/(roblox-xbox-menu\/)[^/\s]+(\/dist\/XboxMenu\.lua)/g, `$1v${version}$2`));
+  writeFileSync(file, read(file).replace(/(roblox-xbox-menu\/)v[\d.]+(\/dist\/XboxMenu\.lua)/g, `$1v${version}$2`));
 }

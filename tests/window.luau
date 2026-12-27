@@ -44,6 +44,63 @@ h.test(function()
 	is(math.round(content:find("Canvas"):FindFirstChildOfClass("UIScale").Scale * 1920), 1000, "all of a page fits, whatever the shape of the screen")
 	is(`{layer.DisplayOrder} {bound.XboxMenu ~= nil}`, "7 true", "above Roblox's top bar")
 
+	-- --- opening and closing ---
+	local group = layer:find("Opening")
+	local function look() return `{frame.Visible} {frame.Parent.Name} {math.round(group.GroupTransparency * 100)} {math.round(group:FindFirstChildOfClass("UIScale").Scale * 1000)}` end
+	gui.ReducedMotionEnabled = false
+	W.Close()
+	is(look(), "true Opening 0 1000", "it closes from its full size")
+	is(`{W.IsOpen()} {group.Interactable} {bound.XboxMenu}`, "false false nil", "nothing in it can be pressed any more")
+	for _ = 1, 3 do h.frame:Fire(1 / 30) end
+	is(look(), "true Opening 25 975", "a bit smaller and fainter")
+	W.Open()
+	h.frame:Fire(1 / 30)
+	is(`{look()} {group.Interactable}`, "true Opening 13 987 true", "opened meanwhile, it goes on from there")
+	W.Close()
+	for _ = 1, 9 do h.frame:Fire(1 / 30) end
+	is(look(), "false Opening 100 900", "then it is gone")
+	W.Open()
+	is(look(), "true Opening 100 900", "it opens from there")
+	h.frame:Fire(5)
+	is(look(), "true Opening 75 925", "a slow frame doesn't skip it")
+	for _ = 1, 9 do h.frame:Fire(1 / 30) end
+	is(look(), "true Root 0 1000", "all of it is there")
+	gui.ReducedMotionEnabled = true
+
+	-- --- it runs again in the next game ---
+	local queue = {}
+	env.queue_on_teleport = function(code) table.insert(queue, code) end
+	menu = env.loadstring(source(env.game))()
+	local teleport = h.services.Players.LocalPlayer.OnTeleport
+	local States = Enum.TeleportState
+	start()
+	teleport:Fire(States.Started)
+	is(#queue, 0, "not unless it is switched on")
+	for _, object in frame:GetDescendants() do if object.Name == "Settings" and object.ClassName == "TextButton" then click(object) break end end
+	local function box(name) for _, object in frame:find("Row"):GetDescendants() do if object.Name == name and object.ClassName == "TextButton" then return object end end return nil end
+	click(box("Autoload"))
+	is(box("Autoload").Parent:find("State").Text, "On", "a box in the settings")
+	teleport:Fire(States.Failed)
+	is(#queue, 0, "not if one stays here")
+	teleport:Fire(States.Started) teleport:Fire(States.InProgress)
+	is(`{#queue} {saved().auto}`, "1 true", "once, and it is remembered")
+	start()
+	is(`{teleport:Count()} {frame.Visible}`, "1 true", "run again, only the new one does it")
+	local again = W
+	env.game.IsLoaded = function() return true end
+	local before = env.game.HttpGet
+	env.game.HttpGet = function(self, url) return if string.find(url, "/main/dist/XboxMenu.lua", 1, true) then source(self) else before(self, url) end
+	env.loadstring(queue[1])()
+	task.wait(0.05)
+	env.game.HttpGet = before
+	for _, object in root:GetDescendants() do if object.Name == "Window" then frame = object end end
+	is(`{#root:GetChildren()} {frame.Visible} {again.IsOpen()}`, "1 false false", "there it waits for the shortcut")
+	env.queue_on_teleport = nil
+	menu = env.loadstring(source(env.game))()
+	start()
+	is(teleport:Count(), 0, "not in an executor that can't")
+	layer = root:find("XboxMenu")
+
 	-- --- a gamepad ---
 	local function send(state, code, position) -- as Roblox does: the one bound last first, then the event
 		local event = { KeyCode = code, Position = position or V3.zero, UserInputType = Input.Gamepad1 }

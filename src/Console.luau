@@ -35,6 +35,8 @@ export type Context = App & {
 	visited: { Games.Game }, -- the last one first
 	moving: () -> boolean, -- with the world behind it, if that is there
 	setMoving: (on: boolean) -> (),
+	auto: () -> boolean?, -- it runs again in the next game. nil: this executor can't
+	setAuto: (on: boolean) -> (),
 	music: () -> number, -- how loud, in percent
 	setMusic: (percent: number) -> (),
 	sounds: () -> number,
@@ -1902,28 +1904,37 @@ function Console.New(context: Context): Console
 	local function openSettings()
 		local screen = open("Settings")
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Settings" })
+		local row = scroller(page, 0, 258, Console.Size.X, 652, true)
+		row.Name = "Row"
 		local x = LEFT
 		local function box(name: string): (Frame, TextLabel)
-			local new = filled(page, x, 278, 394, 612, WHITE, 0.75)
+			local new = filled(row, x, 20, 394, 612, WHITE, 0.75)
 			text(new, name, 42, 0, 612 - 120, 394, 50, { TextXAlignment = CENTER })
 			x += 394 + 40
+			row.CanvasSize = UDim2.fromOffset(x - 40 + LEFT, 0)
 			return new, text(new, "", 96, 0, 150, 394, 120, { Name = "Amount", TextXAlignment = CENTER })
 		end
-		if Scenery.Has("City") then
-			local new, state = box("Moving background")
-			local switch = button(new, "Moving background", 0, 0, 394, 612)
-			switch.BackgroundTransparency = 1
+		local function switch(name: string, about: string, get: () -> boolean, set: (on: boolean) -> ())
+			local new, state = box(name)
+			local whole = button(new, name, 0, 0, 394, 612)
+			whole.BackgroundTransparency = 1
 			state.Name = "State"
+			text(new, about, 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
 			local function say()
-				state.Text = if context.moving() then "On" else "Off"
+				state.Text = if get() then "On" else "Off"
 			end
 			say()
-			pressable(switch, 0, function()
-				context.setMoving(not context.moving())
+			pressable(whole, 0, function()
+				set(not get())
 				say()
-				paintWorld()
 			end, function(on)
 				new.BackgroundTransparency = if on then 0.5 else 0.75
+			end)
+		end
+		if Scenery.Has("City") then
+			switch("Moving background", "", context.moving, function(on)
+				context.setMoving(on)
+				paintWorld()
 			end)
 		end
 		local function volume(name: string, get: () -> number, set: (percent: number) -> ())
@@ -1937,6 +1948,11 @@ function Console.New(context: Context): Console
 		end
 		if effects.Click then
 			volume("Sounds", context.sounds, context.setSounds)
+		end
+		if context.auto() ~= nil then
+			switch("Autoload", "Also runs in the next game, when you go there from this one", function()
+				return context.auto() == true
+			end, context.setAuto)
 		end
 		local shortcut, keys = box("Shortcut")
 		keys.Name, keys.TextSize, keys.TextWrapped, keys.TextTruncate = "Keys", 48, true, Enum.TextTruncate.None

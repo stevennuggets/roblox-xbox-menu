@@ -11,6 +11,7 @@ local SAVED = `{Files.Folder}/saved.json`
 export type Visited = { universe: number, place: number, name: string }
 export type Saved = {
 	still: boolean, -- no moving world behind it
+	auto: boolean, -- it runs again in the next game
 	music: number, -- how loud, in percent
 	sounds: number,
 	key: string, -- the shortcut: "Ctrl+M", or "None"
@@ -63,7 +64,7 @@ function Files.Load(): Saved
 	end
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
-		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
+		still = found.still == true, auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}

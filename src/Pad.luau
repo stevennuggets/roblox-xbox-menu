@@ -7,6 +7,7 @@ local Pad = {}
 
 Pad.Delay, Pad.Repeat = 0.4, 0.09 -- seconds; a held direction goes on after the first, and then this often
 Pad.Deadzone = 0.5
+local EDGE = 0.05 -- of a list: that much stays free beside what has the focus
 
 type Item = {
 	object: GuiObject,
@@ -43,14 +44,15 @@ function Pad.WayOf(position: Vector3): string?
 	return if y > 0 then "Up" else "Down"
 end
 
--- Scrolls the lists it is in, and those that these are in
+-- Scrolls the lists it is in, and those that these are in. A bit further, to show that there is more
 local function reveal(object: GuiObject, root: GuiObject)
 	local up = object.Parent
 	while up and up ~= root do
 		if up:IsA("ScrollingFrame") then
 			local axis = if up.ScrollingDirection == Enum.ScrollingDirection.X then Vector2.xAxis else Vector2.yAxis
-			local low = (object.AbsolutePosition - up.AbsolutePosition):Dot(axis)
-			local past = low + (object.AbsoluteSize - up.AbsoluteSize):Dot(axis)
+			local edge = up.AbsoluteSize:Dot(axis) * EDGE
+			local low = (object.AbsolutePosition - up.AbsolutePosition):Dot(axis) - edge
+			local past = low + (object.AbsoluteSize - up.AbsoluteSize):Dot(axis) + 2 * edge
 			up.CanvasPosition += axis * (if low < 0 then low else math.max(past, 0))
 		end
 		up = up.Parent

@@ -44,7 +44,7 @@ local HOME = CFrame.new(0, 0, -2.3)
 local KEYS_HOME = CFrame.new(0, -0.8, -1.7) * CFrame.Angles(math.rad(-25), 0, 0) -- below it and nearer, leaning back
 local THICK = 0.05
 local LAG, SMOOTH = 1.6, 8 -- it follows when it is that far from the middle of the view, about 40 degrees
-local OPENS, CLOSES, AWAY = 0.45, 0.25, 0.35 -- seconds, and studs: it comes from that much farther away
+Board.Opens, Board.Closes = 0.25, 0.2 -- seconds. Window.luau draws the animation
 local IN_FRONT = 0.9 -- how far away the keyboard is at most, compared with the menu behind it
 local IN_FACE = 0.5 -- studs; it doesn't get nearer than that for it
 -- Held by the laser it is as if on a stick: it turns with the hand. The sticks do the rest
@@ -205,7 +205,7 @@ function Board.New(context: Context): Board
 			layer.grown = if shows then 1 else 0
 		else -- not by the clock: opening it can take longer than a frame, and that would skip most of it
 			local by = math.min(passed, 1 / 30)
-			layer.grown = math.clamp(layer.grown + (if shows then by / OPENS else -by / CLOSES), 0, 1)
+			layer.grown = math.clamp(layer.grown + (if shows then by / Board.Opens else -by / Board.Closes), 0, 1)
 		end
 		layer.surface.Enabled = layer.grown > 0
 		if layer.grown == 0 then
@@ -248,10 +248,10 @@ function Board.New(context: Context): Board
 			layer.part, board, layer.surface.Adornee = new, new, new
 		end
 		assert(board)
-		local part, scale = 1 - (1 - layer.grown) ^ 3, camera.HeadScale
-		local drawn, large = at * CFrame.new(0, 0, -AWAY * (1 - part)), layer.size * math.max(part, 0.01) * scale
+		local scale = camera.HeadScale
+		local large = layer.size * scale
 		board.Size = Vector3.new(SIZE.X * large, SIZE.Y * large, THICK)
-		local stands = (drawn.Rotation + drawn.Position * scale) * CFrame.new(0, 0, -THICK / 2) * CFrame.Angles(0, math.pi, 0)
+		local stands = (at.Rotation + at.Position * scale) * CFrame.new(0, 0, -THICK / 2) * CFrame.Angles(0, math.pi, 0)
 		layer.stands, board.CFrame = stands, originOf(camera) * stands
 	end
 

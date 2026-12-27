@@ -12,6 +12,7 @@ local SAVED = `{Files.Folder}/saved.json`
 type Visited = { universe: number, place: number, name: string }
 type Saved = {
 	still: boolean, -- no moving world behind it
+	auto: boolean, -- it runs again in the next game
 	music: number, -- how loud, in percent
 	sounds: number,
 	key: string, -- the shortcut: "Ctrl+M", or "None"
@@ -64,7 +65,7 @@ function Files.Load(): Saved
 	end
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
-		still = found.still == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
+		still = found.still == true, auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}
@@ -923,6 +924,8 @@ type Context = App & {
 	visited: { Games.Game }, -- the last one first
 	moving: () -> boolean, -- with the world behind it, if that is there
 	setMoving: (on: boolean) -> (),
+	auto: () -> boolean?, -- it runs again in the next game. nil: this executor can't
+	setAuto: (on: boolean) -> (),
 	music: () -> number, -- how loud, in percent
 	setMusic: (percent: number) -> (),
 	sounds: () -> number,
@@ -2790,28 +2793,37 @@ function Console.New(context: Context): Console
 	local function openSettings()
 		local screen = open("Settings")
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Settings" })
+		local row = scroller(page, 0, 258, Console.Size.X, 652, true)
+		row.Name = "Row"
 		local x = LEFT
 		local function box(name: string): (Frame, TextLabel)
-			local new = filled(page, x, 278, 394, 612, WHITE, 0.75)
+			local new = filled(row, x, 20, 394, 612, WHITE, 0.75)
 			text(new, name, 42, 0, 612 - 120, 394, 50, { TextXAlignment = CENTER })
 			x += 394 + 40
+			row.CanvasSize = UDim2.fromOffset(x - 40 + LEFT, 0)
 			return new, text(new, "", 96, 0, 150, 394, 120, { Name = "Amount", TextXAlignment = CENTER })
 		end
-		if Scenery.Has("City") then
-			local new, state = box("Moving background")
-			local switch = button(new, "Moving background", 0, 0, 394, 612)
-			switch.BackgroundTransparency = 1
+		local function switch(name: string, about: string, get: () -> boolean, set: (on: boolean) -> ())
+			local new, state = box(name)
+			local whole = button(new, name, 0, 0, 394, 612)
+			whole.BackgroundTransparency = 1
 			state.Name = "State"
+			text(new, about, 32, 30, 300, 334, 130, { Name = "About", TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER })
 			local function say()
-				state.Text = if context.moving() then "On" else "Off"
+				state.Text = if get() then "On" else "Off"
 			end
 			say()
-			pressable(switch, 0, function()
-				context.setMoving(not context.moving())
+			pressable(whole, 0, function()
+				set(not get())
 				say()
-				paintWorld()
 			end, function(on)
 				new.BackgroundTransparency = if on then 0.5 else 0.75
+			end)
+		end
+		if Scenery.Has("City") then
+			switch("Moving background", "", context.moving, function(on)
+				context.setMoving(on)
+				paintWorld()
 			end)
 		end
 		local function volume(name: string, get: () -> number, set: (percent: number) -> ())
@@ -2825,6 +2837,11 @@ function Console.New(context: Context): Console
 		end
 		if effects.Click then
 			volume("Sounds", context.sounds, context.setSounds)
+		end
+		if context.auto() ~= nil then
+			switch("Autoload", "Also runs in the next game, when you go there from this one", function()
+				return context.auto() == true
+			end, context.setAuto)
 		end
 		local shortcut, keys = box("Shortcut")
 		keys.Name, keys.TextSize, keys.TextWrapped, keys.TextTruncate = "Keys", 48, true, Enum.TextTruncate.None
@@ -3169,7 +3186,7 @@ local HOME = CFrame.new(0, 0, -2.3)
 local KEYS_HOME = CFrame.new(0, -0.8, -1.7) * CFrame.Angles(math.rad(-25), 0, 0) -- below it and nearer, leaning back
 local THICK = 0.05
 local LAG, SMOOTH = 1.6, 8 -- it follows when it is that far from the middle of the view, about 40 degrees
-local OPENS, CLOSES, AWAY = 0.45, 0.25, 0.35 -- seconds, and studs: it comes from that much farther away
+Board.Opens, Board.Closes = 0.25, 0.2 -- seconds. Window.luau draws the animation
 local IN_FRONT = 0.9 -- how far away the keyboard is at most, compared with the menu behind it
 local IN_FACE = 0.5 -- studs; it doesn't get nearer than that for it
 -- Held by the laser it is as if on a stick: it turns with the hand. The sticks do the rest
@@ -3330,7 +3347,7 @@ function Board.New(context: Context): Board
 			layer.grown = if shows then 1 else 0
 		else -- not by the clock: opening it can take longer than a frame, and that would skip most of it
 			local by = math.min(passed, 1 / 30)
-			layer.grown = math.clamp(layer.grown + (if shows then by / OPENS else -by / CLOSES), 0, 1)
+			layer.grown = math.clamp(layer.grown + (if shows then by / Board.Opens else -by / Board.Closes), 0, 1)
 		end
 		layer.surface.Enabled = layer.grown > 0
 		if layer.grown == 0 then
@@ -3373,10 +3390,10 @@ function Board.New(context: Context): Board
 			layer.part, board, layer.surface.Adornee = new, new, new
 		end
 		assert(board)
-		local part, scale = 1 - (1 - layer.grown) ^ 3, camera.HeadScale
-		local drawn, large = at * CFrame.new(0, 0, -AWAY * (1 - part)), layer.size * math.max(part, 0.01) * scale
+		local scale = camera.HeadScale
+		local large = layer.size * scale
 		board.Size = Vector3.new(SIZE.X * large, SIZE.Y * large, THICK)
-		local stands = (drawn.Rotation + drawn.Position * scale) * CFrame.new(0, 0, -THICK / 2) * CFrame.Angles(0, math.pi, 0)
+		local stands = (at.Rotation + at.Position * scale) * CFrame.new(0, 0, -THICK / 2) * CFrame.Angles(0, math.pi, 0)
 		layer.stands, board.CFrame = stands, originOf(camera) * stands
 	end
 
@@ -3569,6 +3586,7 @@ local Pad = {}
 
 Pad.Delay, Pad.Repeat = 0.4, 0.09 -- seconds; a held direction goes on after the first, and then this often
 Pad.Deadzone = 0.5
+local EDGE = 0.05 -- of a list: that much stays free beside what has the focus
 
 type Item = {
 	object: GuiObject,
@@ -3605,14 +3623,15 @@ function Pad.WayOf(position: Vector3): string?
 	return if y > 0 then "Up" else "Down"
 end
 
--- Scrolls the lists it is in, and those that these are in
+-- Scrolls the lists it is in, and those that these are in. A bit further, to show that there is more
 local function reveal(object: GuiObject, root: GuiObject)
 	local up = object.Parent
 	while up and up ~= root do
 		if up:IsA("ScrollingFrame") then
 			local axis = if up.ScrollingDirection == Enum.ScrollingDirection.X then Vector2.xAxis else Vector2.yAxis
-			local low = (object.AbsolutePosition - up.AbsolutePosition):Dot(axis)
-			local past = low + (object.AbsoluteSize - up.AbsoluteSize):Dot(axis)
+			local edge = up.AbsoluteSize:Dot(axis) * EDGE
+			local low = (object.AbsolutePosition - up.AbsolutePosition):Dot(axis) - edge
+			local past = low + (object.AbsoluteSize - up.AbsoluteSize):Dot(axis) + 2 * edge
 			up.CanvasPosition += axis * (if low < 0 then low else math.max(past, 0))
 		end
 		up = up.Parent
@@ -4368,6 +4387,7 @@ local LEVELS: { [string]: Color3 } = {
 	Info = BLUE, Success = Color3.fromRGB(2, 183, 87), Warn = Color3.fromRGB(255, 170, 60), Error = Color3.fromRGB(216, 104, 104),
 }
 local TOAST = 4 -- seconds
+local SMALL = 0.9 -- its size when it starts to open
 local ORDER, BELOW = 7, -2 -- above Roblox's top bar, but below its errors; and below its questions
 local DOUBLE = 0.35 -- seconds between two presses that count as one
 local PULL = 24 -- pixels; less was a click, as pulling the trigger shakes the laser
@@ -4450,6 +4470,12 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	close.Position, close.Size, close.ZIndex = UDim2.new(1, -48, 0, 0), UDim2.fromOffset(48, 48), 20
 	local open, started, destroyed = false, false, false
 	local aside = false -- Roblox asks something
+	-- What it is in while it opens and closes. Only then: a CanvasGroup can blur text
+	local group, shrink = Instance.new("CanvasGroup"), Instance.new("UIScale")
+	group.Name, group.BackgroundTransparency, group.BorderSizePixel = "Opening", 1, 0
+	group.AnchorPoint, group.Position, group.Size = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromScale(1, 1)
+	shrink.Parent, group.Parent = group, root
+	local grown = 0 -- 0 to 1: how far it is open
 	local ui: Console.Console
 	local board: Board.Board
 	local pad: Pad.Pad
@@ -4516,7 +4542,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local function place()
 		local size = if board.Floats() then Vector2.new(WIDE_IN_VR, WIDE_IN_VR / RATIO) else gui.AbsoluteSize
 		frame.Size = UDim2.fromOffset(size.X, size.Y)
-		frame.Visible = open or board.Floats() -- there, its board closes with an animation
+		frame.Visible = open or grown > 0
 		ui.Fit(size)
 	end
 	-- hand: with its grip. nil: the laser
@@ -4638,6 +4664,25 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			takeButtons(not on)
 		end
 	end
+	-- It grows a little and fades in, and the other way around. Not by the clock: opening it can take longer than a frame
+	local function animate(seconds: number)
+		local to = if open and not (aside and board.Floats()) then 1 else 0
+		if grown == to then
+			return
+		end
+		local by = math.min(seconds, 1 / 30)
+		grown = if still() then to else math.clamp(grown + (if to == 1 then by / Board.Opens else -by / Board.Closes), 0, 1)
+		local part = 1 - (1 - grown) ^ 2
+		group.GroupTransparency, shrink.Scale = 1 - part, SMALL + (1 - SMALL) * part
+		group.Interactable = to == 1
+		local home: Instance = if grown == 1 and to == 1 then root else group
+		for _, one in { frame, mover } :: { GuiObject } do
+			if one.Parent ~= home then
+				one.Parent = home
+			end
+		end
+		frame.Visible = open or grown > 0
+	end
 	local function setOpen(on: boolean)
 		if destroyed or on == open then
 			return
@@ -4663,6 +4708,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 				off()
 			end
 		end
+		animate(0)
 		place()
 	end
 	close.Activated:Connect(function()
@@ -4936,6 +4982,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	on(gui:GetPropertyChangedSignal("AbsoluteSize"), place)
 	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
+		animate(seconds)
 		if not open or aside then
 			return
 		end
@@ -5022,14 +5069,36 @@ end)()
 
 local Menu = (function()
 -- Roblox's main menu of the Xbox One, by itself.
+local Players = game:GetService("Players")
+
 
 local Menu = {}
 
-Menu.Version = "2.2.0"
+Menu.Version = "2.3.0"
+
+-- The executor runs it after a teleport to another game. nil if it can't
+local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
+local AGAIN = [[
+if not game:IsLoaded() then game.Loaded:Wait() end
+loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua"))().Start(true)]]
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
-function Menu.Start(): Window.Window
+-- quietly: stays closed until the shortcut is pressed, if there is one
+function Menu.Start(quietly: boolean?): Window.Window
 	local saved = Files.Load()
+	local teleports: RBXScriptConnection? = nil
+	local queued = false
+	local run = queue
+	if run then
+		teleports = (Players.LocalPlayer :: Player).OnTeleport:Connect(function(state)
+			-- Only now, and once: this fires several times, and what is queued can't be taken back
+			if saved.auto and not queued and state ~= Enum.TeleportState.Failed then
+				queued = true
+				Files.Save(saved) -- what was changed just now, too
+				run(AGAIN)
+			end
+		end)
+	end
 	local waiting = false
 	local function save()
 		if not waiting then -- a slider changes it many times a second
@@ -5048,6 +5117,13 @@ function Menu.Start(): Window.Window
 		end
 		context.setMoving = function(on: boolean)
 			saved.still = not on
+			save()
+		end
+		context.auto = function(): boolean?
+			return if queue then saved.auto else nil
+		end
+		context.setAuto = function(on: boolean)
+			saved.auto = on
 			save()
 		end
 		context.music = function()
@@ -5071,9 +5147,19 @@ function Menu.Start(): Window.Window
 			saved.key, saved.pad = key, pad
 			save()
 		end
-		return Console.New(context)
+		local ui = Console.New(context)
+		local destroy = ui.Destroy
+		ui.Destroy = function()
+			if teleports then
+				teleports:Disconnect()
+			end
+			destroy()
+		end
+		return ui
 	end)
-	window.Open()
+	if not quietly or (saved.key == "None" and saved.pad == "None") then
+		window.Open()
+	end
 	task.spawn(function() -- for "Recently Played"
 		local ok, found = pcall(Games.Details, game.GameId)
 		if ok then

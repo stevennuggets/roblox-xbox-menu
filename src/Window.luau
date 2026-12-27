@@ -35,6 +35,7 @@ local LEVELS: { [string]: Color3 } = {
 	Info = BLUE, Success = Color3.fromRGB(2, 183, 87), Warn = Color3.fromRGB(255, 170, 60), Error = Color3.fromRGB(216, 104, 104),
 }
 local TOAST = 4 -- seconds
+local SMALL = 0.9 -- its size when it starts to open
 local ORDER, BELOW = 7, -2 -- above Roblox's top bar, but below its errors; and below its questions
 local DOUBLE = 0.35 -- seconds between two presses that count as one
 local PULL = 24 -- pixels; less was a click, as pulling the trigger shakes the laser
@@ -117,6 +118,12 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	close.Position, close.Size, close.ZIndex = UDim2.new(1, -48, 0, 0), UDim2.fromOffset(48, 48), 20
 	local open, started, destroyed = false, false, false
 	local aside = false -- Roblox asks something
+	-- What it is in while it opens and closes. Only then: a CanvasGroup can blur text
+	local group, shrink = Instance.new("CanvasGroup"), Instance.new("UIScale")
+	group.Name, group.BackgroundTransparency, group.BorderSizePixel = "Opening", 1, 0
+	group.AnchorPoint, group.Position, group.Size = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromScale(1, 1)
+	shrink.Parent, group.Parent = group, root
+	local grown = 0 -- 0 to 1: how far it is open
 	local ui: Console.Console
 	local board: Board.Board
 	local pad: Pad.Pad
@@ -183,7 +190,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local function place()
 		local size = if board.Floats() then Vector2.new(WIDE_IN_VR, WIDE_IN_VR / RATIO) else gui.AbsoluteSize
 		frame.Size = UDim2.fromOffset(size.X, size.Y)
-		frame.Visible = open or board.Floats() -- there, its board closes with an animation
+		frame.Visible = open or grown > 0
 		ui.Fit(size)
 	end
 	-- hand: with its grip. nil: the laser
@@ -305,6 +312,25 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 			takeButtons(not on)
 		end
 	end
+	-- It grows a little and fades in, and the other way around. Not by the clock: opening it can take longer than a frame
+	local function animate(seconds: number)
+		local to = if open and not (aside and board.Floats()) then 1 else 0
+		if grown == to then
+			return
+		end
+		local by = math.min(seconds, 1 / 30)
+		grown = if still() then to else math.clamp(grown + (if to == 1 then by / Board.Opens else -by / Board.Closes), 0, 1)
+		local part = 1 - (1 - grown) ^ 2
+		group.GroupTransparency, shrink.Scale = 1 - part, SMALL + (1 - SMALL) * part
+		group.Interactable = to == 1
+		local home: Instance = if grown == 1 and to == 1 then root else group
+		for _, one in { frame, mover } :: { GuiObject } do
+			if one.Parent ~= home then
+				one.Parent = home
+			end
+		end
+		frame.Visible = open or grown > 0
+	end
 	local function setOpen(on: boolean)
 		if destroyed or on == open then
 			return
@@ -330,6 +356,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 				off()
 			end
 		end
+		animate(0)
 		place()
 	end
 	close.Activated:Connect(function()
@@ -603,6 +630,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	on(gui:GetPropertyChangedSignal("AbsoluteSize"), place)
 	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
+		animate(seconds)
 		if not open or aside then
 			return
 		end
