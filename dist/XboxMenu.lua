@@ -1738,9 +1738,11 @@ function Console.New(context: Context): Console
 		context.toast("Joining…")
 		Games.Join(place, server, function(why)
 			-- Many games don't let anything send players to someone else's game
-			local link = `https://www.roblox.com/games/{place}`
+			local link = if server
+				then `https://www.roblox.com/games/start?placeId={place}&gameInstanceId={server}`
+				else `https://www.roblox.com/games/{place}`
 			local copied = setclipboard ~= nil and pcall(setclipboard, link)
-			fail("Unable to Join", `{why}\n{if copied then "The link to the game is copied, open it in a browser." else link}`, 112)
+			fail("Unable to Join", `{why}\n{if copied then `The link to {if server then "their server" else "the game"} is copied, open it in a browser.` else link}`, 112)
 		end)
 	end
 	-- How many like it: green, then red. Grey without any votes
@@ -5338,7 +5340,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.5.0"
+Menu.Version = "2.5.1"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
