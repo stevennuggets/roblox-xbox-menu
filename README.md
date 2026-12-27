@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.4.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.5.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -23,11 +23,16 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
 
 - To choose another shortcut, press "Settings" at the bottom of Home, then "Shortcut", then a key, or at least two gamepad buttons together. Backspace turns it off. Then run the line again to open the menu.
 - "Background" in the settings is what is behind the pages. Press it for the next one: "Blurred" (the moving worlds as on the Xbox), "Sharp" (the same worlds in 3D, slower), "Picture" (stands still) or "Game" (the game you are in, darker). The first two need the files below.
+- "Mute game" in the settings makes the game quiet while the menu is open, so that you only hear the menu. The game fades back in when you close it. Roblox's own menu and, in some games, voice chat can still be heard.
 - "Autoload" in the settings runs the menu again in the next game, when you go there from a game it runs in: with "Play" or "Join", or when the game sends you to another place. There it stays closed until you press the shortcut. It needs an executor with `queue_on_teleport`. For the games you start from Roblox itself, put this into the executor's folder for scripts that run by themselves, often called `autoexec`:
 
   ```lua
-  if not game:IsLoaded() then game.Loaded:Wait() end
-  loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua"))().Start(true)
+  local code
+  repeat
+  	task.spawn(function() code = game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua") end)
+  	task.wait(3) -- right after a join, the first try can fail
+  until type(code) == "string" and game:IsLoaded()
+  loadstring(code)().Start(true)
   ```
 - In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
 - With a gamepad or in VR, a keyboard opens to search. On a gamepad, X is Backspace, Y space, the left trigger Shift, the right one Enter, LB and RB move the cursor, and B closes it. In VR, point at a key and pull the trigger or press A. The bar below the keyboard moves it. "Paste" needs an executor with `getclipboard`: in others, that key is called Clear and empties the text.
@@ -69,4 +74,5 @@ With these files, "Settings" at the bottom of Home also sets how loud the music 
 | `Avatar.luau` | what the avatar wears, for the editor |
 | `Games.luau` | lists of games, friends, joining |
 | `Scenery.luau` | the moving worlds |
+| `Hush.luau` | makes the game quiet |
 | `Files.luau` | the files above |

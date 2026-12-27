@@ -15,6 +15,7 @@ type Saved = {
 	auto: boolean, -- it runs again in the next game
 	music: number, -- how loud, in percent
 	sounds: number,
+	mute: boolean, -- the game makes no sound while the menu is open
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	board: { number }?, -- in VR, see Board.luau
@@ -66,7 +67,7 @@ function Files.Load(): Saved
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}
@@ -950,6 +951,123 @@ end
 return Scenery
 end)()
 
+local Hush = (function()
+-- Makes the game quiet while the menu is open. Every sound of the game goes through a volume of ours meanwhile, and back
+-- to where it went before. The volumes of the game stay as they are: its scripts change those themselves.
+local CoreGui = game:GetService("CoreGui")
+local SoundService = game:GetService("SoundService")
+
+local Hush = {}
+
+type Hush = {
+	Set: (loud: number) -> (), -- the game, 0 to 1. At 1 it has all of its sounds back
+	Destroy: () -> (),
+}
+
+-- ours: what is in it stays loud, and so does Roblox's own menu
+function Hush.New(ours: Instance): Hush
+	local ways: { [Instance]: any } = {} -- our volumes, by where the sound goes from there: a SoundGroup or a device
+	local from: { [Instance]: Instance } = {} -- and the other way around. SoundService: it was in no group
+	local wires: { [Instance]: boolean } = {} -- our own
+	local taken: { [any]: Instance } = {} -- the game's, and the way each one takes now
+	local loudness = 1
+	local adding: RBXScriptConnection? = nil
+	local changing: { [any]: RBXScriptConnection } = {}
+
+	local function wayTo(target: Instance): Instance
+		local way: any = ways[target]
+		if not way then
+			local device = target:IsA("AudioDeviceOutput")
+			way = Instance.new(if device then "AudioFader" else "SoundGroup")
+			way.Name, way.Volume = "XboxMenu", loudness
+			ways[target], from[way] = way, target
+			way.Parent = target -- a group in a group still has the volume and effects of that one
+			if device then
+				local wire = Instance.new("Wire")
+				wires[wire] = true
+				wire.SourceInstance, wire.TargetInstance, wire.Parent = way, target, way
+			end
+		end
+		return way
+	end
+	local function take(object: any)
+		if not adding or wires[object] or object:IsDescendantOf(CoreGui) or object:IsDescendantOf(ours) then
+			return
+		end
+		local key = if object:IsA("Sound") then "SoundGroup" else "TargetInstance"
+		if not changing[object] then -- some games set it again for every shot
+			changing[object] = object:GetPropertyChangedSignal(key):Connect(function()
+				take(object)
+			end)
+		end
+		local target: Instance? = object[key]
+		if target and from[target] then
+			taken[object] = target -- a copy of a sound that is taken is in our group already
+		elseif key == "SoundGroup" or (target and target:IsA("AudioDeviceOutput")) then
+			local way = wayTo(target or SoundService)
+			taken[object] = way
+			object[key] = way
+		end
+	end
+	local function give()
+		if adding then
+			adding:Disconnect()
+			adding = nil
+		end
+		for _, connection in changing do
+			connection:Disconnect()
+		end
+		for object, way in taken do
+			local target: Instance? = from[way]
+			if object:IsA("Wire") then
+				if object.TargetInstance == way then -- else the game changed it meanwhile
+					object.TargetInstance = target
+				end
+			elseif object.SoundGroup == way then
+				object.SoundGroup = if target ~= SoundService then target else nil
+			end
+		end
+		table.clear(changing)
+		table.clear(taken)
+		-- Our volumes stay, at 1: the game may have copies of its sounds put away that go through them
+	end
+
+	return {
+		Set = function(loud)
+			if loud == loudness then
+				return
+			end
+			loudness = loud
+			for _, way in ways do
+				way.Volume = loud
+			end
+			if loud == 1 then
+				give()
+			elseif not adding then
+				adding = game.DescendantAdded:Connect(function(object)
+					if object:IsA("Sound") or object:IsA("Wire") then
+						take(object)
+					end
+				end)
+				for _, kind in { "Sound", "Wire" } do
+					for _, object in game:QueryDescendants(kind) do
+						take(object)
+					end
+				end
+			end
+		end,
+		Destroy = function()
+			give()
+			for _, way in ways do
+				way:Destroy()
+			end
+		end,
+	}
+end
+
+return Hush
+end)()
+
 local Console = (function()
 -- Roblox's main menu as it was on the Xbox One in 2019: home, games, friends and the avatar editor, in a window.
 -- Drawn for a screen of 1920 x 1080 and scaled to the window. It has its own colors, whatever the theme.
@@ -989,6 +1107,8 @@ type Context = App & {
 	setMusic: (percent: number) -> (),
 	sounds: () -> number,
 	setSounds: (percent: number) -> (),
+	mute: () -> boolean, -- the game, while the menu is open
+	setMute: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -1217,14 +1337,27 @@ function Console.New(context: Context): Console
 	-- The old music, while the user sees the menu. It fades in and out, also after the menu is closed
 	local tune = Files.Asset("music.ogg")
 	local listening: RBXScriptConnection? = nil
-	local function startMusic(id: string)
-		local sound = make("Sound", { Name = "Music", SoundId = id, Looped = true }, content) :: Sound
+	local hush = Hush.New(content)
+	local function fader(): (on: boolean, seconds: number) -> number
+		local part = 0
+		return function(on, seconds)
+			part = math.clamp(part + (if on then seconds else -seconds) / FADE, 0, 1)
+			return if part < 0.5 then 2 * part ^ 2 else 1 - 2 * (1 - part) ^ 2
+		end
+	end
+	local function startMusic()
+		local sound = if tune then make("Sound", { Name = "Music", SoundId = tune, Looped = true }, content) :: Sound else nil
 		local playing = false
-		local loud = 0 -- 0 to 1: how far it has faded in
+		local fade, fadeGame = fader(), fader()
 		listening = RunService.Heartbeat:Connect(function(seconds)
+			local shown = context.shown()
+			hush.Set(1 - fadeGame(shown and context.mute(), seconds))
+			if not sound then
+				return
+			end
 			local percent = context.music()
-			loud = math.clamp(loud + (if context.shown() then seconds else -seconds) / FADE, 0, 1)
-			sound.Volume = percent / 100 * (if loud < 0.5 then 2 * loud ^ 2 else 1 - 2 * (1 - loud) ^ 2)
+			local loud = fade(shown, seconds)
+			sound.Volume = percent / 100 * loud
 			local wanted = percent > 0 and loud > 0
 			if wanted ~= playing then
 				playing = wanted
@@ -2983,6 +3116,7 @@ function Console.New(context: Context): Console
 		if effects.Click then
 			volume("Sounds", context.sounds, context.setSounds)
 		end
+		switch("Mute game", "Only the menu makes sounds while it is open", context.mute, context.setMute)
 		if context.auto() ~= nil then
 			switch("Autoload", "Also runs in the next game, when you go there from this one", function()
 				return context.auto() == true
@@ -3114,9 +3248,7 @@ function Console.New(context: Context): Console
 						effects[name] = make("Sound", { Name = file, SoundId = id }, content)
 					end
 				end
-				if tune then
-					startMusic(tune)
-				end
+				startMusic()
 			end
 			onTabs = false
 			go(if tab == "Editor" then "Avatar" else tab)
@@ -3183,6 +3315,7 @@ function Console.New(context: Context): Console
 			if listening then
 				listening:Disconnect()
 			end
+			hush.Destroy()
 		end,
 	}
 end
@@ -5205,13 +5338,17 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.4.0"
+Menu.Version = "2.5.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
 local AGAIN = [[
-if not game:IsLoaded() then game.Loaded:Wait() end
-loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua"))().Start(true)]]
+local code
+repeat
+	task.spawn(function() code = game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua") end)
+	task.wait(3) -- right after a join, the first try can fail
+until type(code) == "string" and game:IsLoaded()
+loadstring(code)().Start(true)]]
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
 -- quietly: stays closed until the shortcut is pressed, if there is one
@@ -5269,6 +5406,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 		context.setSounds = function(percent: number)
 			saved.sounds = percent
+			save()
+		end
+		context.mute = function()
+			return saved.mute
+		end
+		context.setMute = function(on: boolean)
+			saved.mute = on
 			save()
 		end
 		context.shortcut = function()

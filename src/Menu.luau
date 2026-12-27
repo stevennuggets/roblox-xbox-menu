@@ -9,13 +9,17 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.4.0"
+Menu.Version = "2.5.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
 local AGAIN = [[
-if not game:IsLoaded() then game.Loaded:Wait() end
-loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua"))().Start(true)]]
+local code
+repeat
+	task.spawn(function() code = game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua") end)
+	task.wait(3) -- right after a join, the first try can fail
+until type(code) == "string" and game:IsLoaded()
+loadstring(code)().Start(true)]]
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
 -- quietly: stays closed until the shortcut is pressed, if there is one
@@ -73,6 +77,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 		context.setSounds = function(percent: number)
 			saved.sounds = percent
+			save()
+		end
+		context.mute = function()
+			return saved.mute
+		end
+		context.setMute = function(on: boolean)
+			saved.mute = on
 			save()
 		end
 		context.shortcut = function()

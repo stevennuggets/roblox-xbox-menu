@@ -14,6 +14,7 @@ export type Saved = {
 	auto: boolean, -- it runs again in the next game
 	music: number, -- how loud, in percent
 	sounds: number,
+	mute: boolean, -- the game makes no sound while the menu is open
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	board: { number }?, -- in VR, see Board.luau
@@ -65,7 +66,7 @@ function Files.Load(): Saved
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}

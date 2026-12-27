@@ -10,6 +10,7 @@ local UserInputService = game:GetService("UserInputService")
 local Avatar = require("./Avatar")
 local Files = require("./Files")
 local Games = require("./Games")
+local Hush = require("./Hush")
 local Scenery = require("./Scenery")
 
 local Console = {}
@@ -41,6 +42,8 @@ export type Context = App & {
 	setMusic: (percent: number) -> (),
 	sounds: () -> number,
 	setSounds: (percent: number) -> (),
+	mute: () -> boolean, -- the game, while the menu is open
+	setMute: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -269,14 +272,27 @@ function Console.New(context: Context): Console
 	-- The old music, while the user sees the menu. It fades in and out, also after the menu is closed
 	local tune = Files.Asset("music.ogg")
 	local listening: RBXScriptConnection? = nil
-	local function startMusic(id: string)
-		local sound = make("Sound", { Name = "Music", SoundId = id, Looped = true }, content) :: Sound
+	local hush = Hush.New(content)
+	local function fader(): (on: boolean, seconds: number) -> number
+		local part = 0
+		return function(on, seconds)
+			part = math.clamp(part + (if on then seconds else -seconds) / FADE, 0, 1)
+			return if part < 0.5 then 2 * part ^ 2 else 1 - 2 * (1 - part) ^ 2
+		end
+	end
+	local function startMusic()
+		local sound = if tune then make("Sound", { Name = "Music", SoundId = tune, Looped = true }, content) :: Sound else nil
 		local playing = false
-		local loud = 0 -- 0 to 1: how far it has faded in
+		local fade, fadeGame = fader(), fader()
 		listening = RunService.Heartbeat:Connect(function(seconds)
+			local shown = context.shown()
+			hush.Set(1 - fadeGame(shown and context.mute(), seconds))
+			if not sound then
+				return
+			end
 			local percent = context.music()
-			loud = math.clamp(loud + (if context.shown() then seconds else -seconds) / FADE, 0, 1)
-			sound.Volume = percent / 100 * (if loud < 0.5 then 2 * loud ^ 2 else 1 - 2 * (1 - loud) ^ 2)
+			local loud = fade(shown, seconds)
+			sound.Volume = percent / 100 * loud
 			local wanted = percent > 0 and loud > 0
 			if wanted ~= playing then
 				playing = wanted
@@ -2035,6 +2051,7 @@ function Console.New(context: Context): Console
 		if effects.Click then
 			volume("Sounds", context.sounds, context.setSounds)
 		end
+		switch("Mute game", "Only the menu makes sounds while it is open", context.mute, context.setMute)
 		if context.auto() ~= nil then
 			switch("Autoload", "Also runs in the next game, when you go there from this one", function()
 				return context.auto() == true
@@ -2166,9 +2183,7 @@ function Console.New(context: Context): Console
 						effects[name] = make("Sound", { Name = file, SoundId = id }, content)
 					end
 				end
-				if tune then
-					startMusic(tune)
-				end
+				startMusic()
 			end
 			onTabs = false
 			go(if tab == "Editor" then "Avatar" else tab)
@@ -2235,6 +2250,7 @@ function Console.New(context: Context): Console
 			if listening then
 				listening:Disconnect()
 			end
+			hush.Destroy()
 		end,
 	}
 end

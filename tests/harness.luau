@@ -119,6 +119,7 @@ local function newInstance(class)
 			if state.fake[key] ~= nil then return state.fake[key] end -- set by a test
 			if key == "Position" and class == "Part" then return state.real.CFrame.Position end
 			if key == "IsLoaded" and class == "Sound" then return loudness[state.real.SoundId] ~= nil end -- a sound
+			if key == "IsLoaded" then return false end -- a picture: tests say when
 			if key == "PlaybackLoudness" then return loudness[state.real.SoundId] * (if loudness.countsVolume then state.real.Volume else 1) end
 			if key == "TextBounds" then return roblox.Vector2.new(#state.real.Text * 8, 16) end
 			if key == "AbsoluteCanvasSize" or key == "AbsoluteWindowSize" then return roblox.Vector2.new(200, 300) end
@@ -145,7 +146,11 @@ local function newInstance(class)
 				if value then table.insert(states[value].children, state.proxy) end
 				return
 			end
-			if key == "Adornee" or key == "CurrentCamera" then state.fake[key] = value return end
+			if key == "Adornee" or key == "CurrentCamera" or key == "SoundGroup" or key == "SourceInstance" or key == "TargetInstance" then
+				state.fake[key] = value
+				if state.changed[key] then task.defer(function() state.changed[key]:Fire() end) end
+				return
+			end
 			local before = if state.changed[key] then state.real[key] else nil
 			state.real[key] = value
 			if state.changed[key] and before ~= state.real[key] then task.defer(function() state.changed[key]:Fire() end) end
@@ -187,8 +192,9 @@ function run_.UnbindFromRenderStep(self, name) self.steps[name]:Disconnect() sel
 local chat = { IsFocused = false, changed = signal(), sent = {}, status = "Success" } -- Roblox's own chat box
 function chat.GetPropertyChangedSignal() return chat.changed end
 chat.TargetTextChannel = { SendAsync = function(_, text) table.insert(chat.sent, text) return { Status = { Name = chat.status } } end }
+local world = newInstance("Folder") -- the game's own things, for the tests that need some
 local services = {
-	CoreGui = root,
+	CoreGui = root, SoundService = world,
 	ContentProvider = { broken = {}, PreloadAsync = function(self, objects, done) -- broken: what doesn't load
 		local image = objects[1].Image
 		task.wait()
@@ -234,6 +240,12 @@ local env
 env = {
 	game = {
 		GameId = 1,
+		DescendantAdded = signal(),
+		QueryDescendants = function(_, kind)
+			local list = {}
+			for _, home in { root, world } do for _, object in home:GetDescendants() do if object.ClassName == kind then table.insert(list, object) end end end
+			return list
+		end,
 		GetService = function(_, name) return assert(services[name], name) end,
 		HttpGet = function() return menu end,
 	},
@@ -320,6 +332,6 @@ local function test(body)
 end
 
 return {
-	env = env, services = services, root = root, bound = bound, input = input, gui = gui, frame = run_.RenderStepped, beat = run_.Heartbeat, files = files, printed = printed,
+	env = env, services = services, root = root, world = world, bound = bound, input = input, gui = gui, frame = run_.RenderStepped, beat = run_.Heartbeat, files = files, printed = printed,
 	loudness = loudness, played = played, chat = chat, vr = vr, camera = camera, steps = run_.steps, signal = signal, genv = genv, run = run, key = key, click = click, open = open, within = within, hintsIn = hintsIn, is = is, test = test,
 }
