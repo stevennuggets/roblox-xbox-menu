@@ -295,6 +295,7 @@ env = {
 	makefolder = function() end,
 	readfile = function(path) return files[path] end,
 	writefile = function(path, text) files[path] = text end,
+	delfile = function(path) files[path] = nil end,
 	setclipboard = function(text) env.clipboard = text end,
 	print = function(...)
 		local parts = table.pack(...)

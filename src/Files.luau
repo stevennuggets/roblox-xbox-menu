@@ -20,6 +20,7 @@ export type Saved = {
 	today: boolean, -- its settings have the options of Roblox's menu of today, too
 	lower: boolean, -- what the game has behind its top bar or corner moves down
 	arrow: boolean, -- the old mouse cursor
+	helper: boolean, -- asks roblox-launch-helper to start a game that this one can't go to
 	gamepad: number?, -- its "Gamepad Sensitivity"
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
@@ -80,7 +81,7 @@ function Files.Load(): Saved
 		emoji = emoji,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, helper = found.helper ~= false, visited = visited,
 		gamepad = if type(found.gamepad) == "number" then math.clamp(found.gamepad, 0.2, 4) else nil, -- what Roblox's own menu allows
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
@@ -96,6 +97,54 @@ function Files.Save(saved: Saved)
 		end
 		writefile(SAVED, HttpService:JSONEncode(saved))
 	end)
+end
+
+-- What happened with joining games, the oldest first. The helper writes into it too
+local LOG = `{Files.Folder}/launch-log.txt`
+local LINES = 50
+function Files.ReadLog(): { string }
+	local ok, lines = pcall(function(): { string }
+		local all = {}
+		for line in string.gmatch(if isfile(LOG) then readfile(LOG) else "", "[^\r\n]+") do
+			table.insert(all, (string.gsub(line, "[^\32-\126]", "?"))) -- Roblox shows its logo for some others
+		end
+		return all
+	end)
+	return if ok then lines else {}
+end
+function Files.Log(what: string)
+	local lines = Files.ReadLog()
+	table.insert(lines, `{os.date("%m-%d %H:%M:%S")} {string.gsub(what, "%s+", " ")}`)
+	pcall(writefile, LOG, table.concat(lines, "\n", math.max(1, #lines - LINES + 1)) .. "\n")
+end
+function Files.ClearLog()
+	pcall(writefile, LOG, "")
+end
+
+-- Gives the program roblox-launch-helper, outside of the game, a request. It deletes the file as it takes it.
+-- false: it doesn't run
+local function request(words: string): boolean
+	local path = `{Files.Folder}/launch.txt`
+	local ok, taken = pcall(function(): boolean
+		writefile(path, words)
+		for _ = 1, 15 do
+			task.wait(0.1)
+			if not isfile(path) then
+				return true
+			end
+		end
+		delfile(path)
+		return false
+	end)
+	return ok and taken
+end
+-- Asks it to start another game
+function Files.Launch(place: number, server: string?): boolean
+	return request(string.format("%d", place) .. (if server then ` {server}` else ""))
+end
+-- Does it run? It takes this too, but does nothing, as it isn't a game
+function Files.HelperRuns(): boolean
+	return request("check")
 end
 
 return Files

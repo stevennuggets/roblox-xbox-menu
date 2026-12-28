@@ -6,6 +6,8 @@ local Players = game:GetService("Players")
 local SocialService = game:GetService("SocialService")
 local TeleportService = game:GetService("TeleportService")
 
+local Files = require("./Files")
+
 local Games = {}
 
 -- universe: what Roblox counts as the game. place: the one that is joined.
@@ -290,16 +292,27 @@ function Games.Short(number: number): string
 	return tostring(number)
 end
 
--- Leaves this game for another. failed: it stays here, and why
-function Games.Join(place: number, server: string?, failed: (why: string) -> ())
+-- Starting it from outside doesn't help against these
+local GONE = { Enum.TeleportResult.GameNotFound, Enum.TeleportResult.GameEnded, Enum.TeleportResult.GameFull, Enum.TeleportResult.Flooded, Enum.TeleportResult.IsTeleporting }
+-- Leaves this game for another. failed: it stays here, and why. outside: this game doesn't allow it, but the helper starts it. nil: don't ask the helper
+function Games.Join(place: number, server: string?, failed: (why: string) -> (), outside: (() -> ())?)
 	local me = Players.LocalPlayer :: Player
 	local connection: RBXScriptConnection
-	connection = TeleportService.TeleportInitFailed:Connect(function(player, _, message)
+	connection = TeleportService.TeleportInitFailed:Connect(function(player, result, message)
 		if player == me then
 			connection:Disconnect()
+			Files.Log(`Refused: {message}`)
+			if outside and not table.find(GONE, result) then
+				if Files.Launch(place, server) then
+					outside()
+					return
+				end
+				Files.Log("The helper didn't answer")
+			end
 			failed(message)
 		end
 	end)
+	Files.Log(`Joining {string.format("%d", place)}{if server then ", a friend's server" else ""}`)
 	local ok, problem = pcall(function()
 		if server then
 			TeleportService:TeleportToPlaceInstance(place, server, me)
@@ -309,6 +322,7 @@ function Games.Join(place: number, server: string?, failed: (why: string) -> ())
 	end)
 	if not ok then
 		connection:Disconnect()
+		Files.Log(`Refused: {problem}`)
 		failed(tostring(problem))
 	end
 end

@@ -53,6 +53,8 @@ export type Context = App & {
 	setToday: (on: boolean) -> (),
 	lower: () -> boolean, -- what the game has behind its top bar or corner moves down
 	setLower: (on: boolean) -> (),
+	helper: () -> boolean, -- see Files.Launch
+	setHelper: (on: boolean) -> (),
 	arrow: () -> boolean, -- the old mouse cursor
 	setArrow: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
@@ -692,7 +694,11 @@ function Console.New(context: Context): Console
 				else `https://www.roblox.com/games/{place}`
 			local copied = setclipboard ~= nil and pcall(setclipboard, link)
 			fail("Unable to Join", `{why}\n{if copied then `The link to {if server then "their server" else "the game"} is copied, open it in a browser.` else link}`, 112)
-		end)
+		end, if context.helper()
+			then function()
+				context.toast("This game doesn't allow it, so it is started from outside…")
+			end
+			else nil)
 	end
 	-- How many like it: green, then red. Grey without any votes
 	local function rating(parent: Instance, x: number, y: number, up: number, down: number)
@@ -2007,30 +2013,45 @@ function Console.New(context: Context): Console
 	local function classicOf(): number
 		return table.find(Classic.Modes, context.classic() or "") or 1
 	end
-	-- Looks like the app's page for playing with other platforms. left: once it is closed
+	-- --- pages that look like the app's page for playing with other platforms ---
+	-- count: how many buttons it has. Returns the words below them, too
+	local function column(page: Frame, x: number, y: number, title: string, count: number): (Frame, TextLabel)
+		local new = frame(page, x, 275 + y, 765, 245, { Name = title })
+		text(new, title, 28, 26, -4, 520, 30, { TextYAlignment = Enum.TextYAlignment.Bottom })
+		return new, text(new, "", 24, 26, 50 + count * 85, 520, 110, {
+			Name = "About", Font = BOLD, TextColor3 = DIM, TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER, TextYAlignment = Enum.TextYAlignment.Top,
+		})
+	end
+	local function status(parent: Instance, name: string, index: number, run: () -> ()): (TextLabel, Frame)
+		local new = button(parent, name, 26, 46 + (index - 1) * 85, 520, 75)
+		new.BackgroundTransparency = 0.25
+		round(new, 4)
+		local dot = filled(new, 20, 21, 32, 32, WHITE)
+		dot.Name = "Dot"
+		round(dot, 16)
+		pressable(new, 4, run)
+		return text(new, name, 36, 72, 0, 440, 75, { Name = "State" }), dot
+	end
+	local function onOff(page: Frame, x: number, y: number, title: string, name: string, get: () -> boolean, set: (on: boolean) -> (), enabled: string, disabled: string)
+		local parent, more = column(page, x, y, title, 1)
+		local show: () -> ()
+		local state, light = status(parent, name, 1, function()
+			set(not get())
+			show()
+		end)
+		function show()
+			local on = get()
+			state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
+			more.Text = if on then enabled else disabled
+		end
+		show()
+	end
+	-- left: once it is closed
 	local function openClassic(left: () -> ())
 		local screen = open("Old Roblox UI")
 		screen.left = left
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Classic" })
-		-- count: how many buttons it has. Returns the words below them, too
-		local function column(x: number, y: number, title: string, count: number): (Frame, TextLabel)
-			local new = frame(page, x, 275 + y, 765, 245, { Name = title })
-			text(new, title, 28, 26, -4, 520, 30, { TextYAlignment = Enum.TextYAlignment.Bottom })
-			return new, text(new, "", 24, 26, 50 + count * 85, 520, 110, {
-				Name = "About", Font = BOLD, TextColor3 = DIM, TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER, TextYAlignment = Enum.TextYAlignment.Top,
-			})
-		end
-		local function status(parent: Instance, name: string, index: number, run: () -> ()): (TextLabel, Frame)
-			local new = button(parent, name, 26, 46 + (index - 1) * 85, 520, 75)
-			new.BackgroundTransparency = 0.25
-			round(new, 4)
-			local dot = filled(new, 20, 21, 32, 32, WHITE)
-			dot.Name = "Dot"
-			round(dot, 16)
-			pressable(new, 4, run)
-			return text(new, name, 36, 72, 0, 440, 75, { Name = "State" }), dot
-		end
-		local modes, about = column(75, 0, "Version", #Classic.Modes)
+		local modes, about = column(page, 75, 0, "Version", #Classic.Modes)
 		local dots: { Frame } = {}
 		local function showMode()
 			local now = classicOf()
@@ -2050,28 +2071,58 @@ function Console.New(context: Context): Console
 		end
 		showMode()
 		filled(page, 840, 275, 2, 615, Color3.fromRGB(151, 151, 151))
-		local function onOff(x: number, y: number, title: string, name: string, get: () -> boolean, set: (on: boolean) -> (), enabled: string, disabled: string)
-			local parent, more = column(x, y, title, 1)
-			local show: () -> ()
-			local state, light = status(parent, name, 1, function()
-				set(not get())
-				show()
-			end)
-			function show()
-				local on = get()
-				state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
-				more.Text = if on then enabled else disabled
-			end
-			show()
-		end
-		onOff(840, 0, "Always Show Health Bar", "Health", context.health, context.setHealth,
+		onOff(page, 840, 0, "Always Show Health Bar", "Health", context.health, context.setHealth,
 			"The old health bar is always there. Games with their own then have two", "Games can hide the old health bar, as they could back then")
-		onOff(840, 205, "Options of Today", "Today", context.today, context.setToday,
+		onOff(page, 840, 205, "Options of Today", "Today", context.today, context.setToday,
 			"The settings of the old menu also have the options of Roblox's menu of today", "The old menu has only the settings from back then")
-		onOff(75, 410, "Old Mouse Cursor", "Arrow", context.arrow, context.setArrow,
+		onOff(page, 75, 410, "Old Mouse Cursor", "Arrow", context.arrow, context.setArrow,
 			"The arrow from back then, with every version above. Games with a cursor of their own keep it", "The mouse has the arrow and the hand of today")
-		onOff(840, 410, "Move Game UI Down (Experimental)", "Lower", context.lower, context.setLower,
+		onOff(page, 840, 410, "Move Game UI Down (Experimental)", "Lower", context.lower, context.setLower,
 			"What games have behind the old bar, or the corner on the Xbox, moves below it. Some games may look odd", "The old bar, or the corner on the Xbox, can cover buttons of the game")
+		context.focus(page)
+	end
+	-- The program that starts games from outside of this one, and what happened. left: once it is closed
+	local function openHelper(left: () -> ())
+		local screen = open("Launch Helper")
+		screen.left = left
+		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Helper" })
+		onOff(page, 75, 0, "Use the Helper", "Use", context.helper, context.setHelper,
+			"When a game doesn't let you go to another one, the helper on your PC starts it", "When a game doesn't let you go to another one, you only get the link")
+		local runs, more = column(page, 75, 205, "Program on Your PC", 1)
+		local check: () -> ()
+		local state, light = status(runs, "Check", 1, function()
+			check()
+		end)
+		local checking = false
+		function check()
+			if checking then
+				return
+			end
+			checking = true
+			state.Text, light.BackgroundColor3, more.Text = "Checking…", WHITE, ""
+			task.spawn(function()
+				local on = Files.HelperRuns()
+				checking = false
+				state.Text, light.BackgroundColor3 = if on then "Running" else "Not Running", if on then ENABLED else DISABLED
+				more.Text = if on then "Press to check again" else "Start it in Windows: github.com/stevennuggets/roblox-launch-helper"
+			end)
+		end
+		filled(page, 840, 275, 2, 615, Color3.fromRGB(151, 151, 151))
+		text(page, "Log", 28, 866, 271, 900, 30, { TextYAlignment = Enum.TextYAlignment.Bottom })
+		local log = text(page, "", 26, 866, 321, 980, 569, { Name = "Lines", TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+		local function show() -- the newest first, as the end may not fit
+			local lines, turned = Files.ReadLog(), {}
+			for index = #lines, 1, -1 do
+				table.insert(turned, lines[index])
+			end
+			log.Text = if #turned > 0 then table.concat(turned, "\n") else "Nothing yet. Games that you join from this menu are listed here."
+		end
+		status(column(page, 75, 410, "Clean Up", 1), "Clear Log", 1, function()
+			Files.ClearLog()
+			show()
+		end)
+		show()
+		check()
 		context.focus(page)
 	end
 	local function openSettings()
@@ -2156,6 +2207,12 @@ function Console.New(context: Context): Console
 				openClassic(write)
 			end)
 		end
+		local sayHelper: () -> ()
+		sayHelper = choice("Launch Helper", function()
+			return if context.helper() then "On" else "Off", "Starts games that this one doesn't let you go to"
+		end, function()
+			openHelper(sayHelper)
+		end)
 		if context.auto() ~= nil then
 			switch("Autoload", "Also runs in the next game, when you go there from this one", function()
 				return context.auto() == true
