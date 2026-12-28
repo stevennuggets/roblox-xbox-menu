@@ -367,7 +367,6 @@ h.test(function()
 	is(`{#teleports} {h.files[LAUNCH]} {string.find(screen():find("Message").Text, "The launch helper didn't answer", 1, true)}`, "2 nil 1", "without it, it says so, and still doesn't try Roblox's")
 	click(screen():find("Ok"))
 	-- the old loading screen, from the press on
-	h.gui.GetErrorMessage = function() return "" end
 	services.MarketplaceService.GetProductInfoAsync = function(_, place) return { Name = `Game {place}`, Creator = { Name = "Ann" } } end
 	local function cover() return root:find("OldLoadingScreen") end
 	local function toasts() local n = 0 for _, object in root:GetDescendants() do if object.Name == "Toast" then n += 1 end end return n end
@@ -386,15 +385,15 @@ h.test(function()
 	is(`{pressed == env.Enum.ContextActionResult.Sink} {window.Visible}`, "true true", "the menu below gets no buttons")
 	h.files[LAUNCH] = nil -- as the helper does
 	task.wait(0.2)
-	h.frame:Fire(20)
+	h.frame:Fire(14)
 	is(`{cover() ~= nil} {toasts() - before}`, "true 0", "it waits for the helper's game, without messages")
-	h.frame:Fire(11)
-	h.frame:Fire(1)
+	h.frame:Fire(2)
+	for _ = 1, 20 do h.frame:Fire(1 / 30) end
 	is(cover(), nil, "but not forever")
 	click(screen():find("List"):find("Ann"))
 	click(screen():find("Join Game"))
 	task.wait(1.7)
-	h.frame:Fire(1)
+	for _ = 1, 20 do h.frame:Fire(1 / 30) end
 	is(`{cover()} {screen():find("Error") ~= nil}`, "nil true", "it makes room for what went wrong")
 	click(screen():find("Ok"))
 	is(helperMode(1), "Never", "Roblox's own way")
@@ -403,16 +402,30 @@ h.test(function()
 	is(#teleports, 2, "it waits for the name")
 	task.wait(0.4)
 	is(`{#teleports} {carried.Name} {carried:find("Place").Text} {carried ~= cover()}`, "3 OldLoadingScreen Slow 90 true", "then Roblox takes a copy along")
+	is(serde.decode("json", h.files["DrawerUI/xbox/arriving.json"]).words.Place, "Slow 90", "with a note for the next game")
 	table.remove(teleports)
+	local gui, Kind = h.gui, env.Enum.ConnectionError
+	local function complain(kind) gui.message, gui.kind = "no", kind gui.ErrorMessageChanged:Fire() end
+	complain(Kind.DisconnectErrors)
+	is(gui.message, "no", "a lost connection is Roblox's to tell")
+	gui:ClearError()
+	gui.MenuOpened:Fire()
+	is(window.Visible, true, "its message counts as its menu, and doesn't close this one")
 	failed:Fire(me, Result.Unauthorized, "not allowed")
-	h.frame:Fire(1)
+	complain(Kind.TeleportErrors)
+	is(gui.message, "", "the one about the refusal goes at once")
+	task.wait(1.1)
+	complain(Kind.TeleportErrors)
+	is(`{gui.message} {gui.ErrorMessageChanged:Count()}`, "no 0", "but not when the game itself tries it")
+	gui:ClearError()
+	for _ = 1, 20 do h.frame:Fire(1 / 30) end
 	click(screen():find("Ok"))
 	is(helperMode(2), "Always", "back to the helper")
 	click(screen():find("Join Game"))
 	h.files[LAUNCH] = nil
 	task.wait(0.2)
 	h.frame:Fire(31)
-	h.frame:Fire(1)
+	for _ = 1, 20 do h.frame:Fire(1 / 30) end
 	click(screen():find("Home"))
 	click(screen():find("Settings"))
 	click(screen():find("Loading Screen"))

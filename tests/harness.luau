@@ -200,7 +200,9 @@ do -- properties that tell when they change
 		if before ~= value and key ~= "MouseIconEnabled" then changed[key]:Fire() end -- as in Roblox, which says nothing about that one
 	end })
 end
-local gui = { GetGuiInset = function() return roblox.Vector2.new(0, 58), roblox.Vector2.zero end, MenuOpened = signal(), MenuClosed = signal(), ReducedMotionEnabled = false, GuiNavigationEnabled = true }
+local gui = { GetGuiInset = function() return roblox.Vector2.new(0, 58), roblox.Vector2.zero end, MenuOpened = signal(), MenuClosed = signal(), ReducedMotionEnabled = false, GuiNavigationEnabled = true,
+	ErrorMessageChanged = signal(), message = "", kind = roblox.Enum.ConnectionError.OK, GetErrorMessage = function(self) return self.message end, GetErrorType = function(self) return self.kind end,
+	ClearError = function(self) self.message, self.kind = "", roblox.Enum.ConnectionError.OK end }
 local vr = { VREnabled = false, LaserPointer = roblox.Enum.VRLaserPointerMode.Pointer, changed = signal() }
 vr.hands, vr.GuiInputUserCFrame = {}, roblox.Enum.UserCFrame.RightHand
 vr.GetUserCFrame = function(self, which) return self.hands[which.Name] or roblox.CFrame.new() end

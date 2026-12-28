@@ -13,7 +13,7 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.14.0"
+Menu.Version = "2.14.1"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?

@@ -1,6 +1,7 @@
 --!strict
 -- Roblox's lists of games and the player's friends, for Console.luau, and joining them.
 -- All of it but Join waits for an answer, and errors with a text for the user.
+local GuiService: any = game:GetService("GuiService")
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local SocialService = game:GetService("SocialService")
@@ -295,6 +296,15 @@ end
 
 -- Starting it from outside doesn't help against these
 local GONE = { Enum.TeleportResult.GameNotFound, Enum.TeleportResult.GameEnded, Enum.TeleportResult.GameFull, Enum.TeleportResult.Flooded, Enum.TeleportResult.IsTeleporting }
+Games.Joining = false -- with Roblox's own way. Its message about a refusal counts as its menu, see Window.luau
+-- Takes that message away, as its OK does: the menu says why on a screen of its own. Others, as of a lost connection, stay
+local function hush()
+	pcall(function()
+		if GuiService:GetErrorType() == Enum.ConnectionError.TeleportErrors then
+			GuiService:ClearError()
+		end
+	end)
+end
 -- Leaves this game for another. failed: it stays here, and why. helper: one of Files.HelperModes. outside: the helper starts it
 function Games.Join(place: number, server: string?, failed: (why: string) -> (), helper: string, outside: () -> ())
 	Files.Log(`Joining {string.format("%d", place)}{if server then ", a friend's server" else ""}`)
@@ -315,11 +325,22 @@ function Games.Join(place: number, server: string?, failed: (why: string) -> (),
 		end)
 		return
 	end
+	Games.Joining = true
+	local quiet = GuiService.ErrorMessageChanged:Connect(hush)
+	local function ended()
+		hush()
+		task.delay(1, function() -- the message can come after the refusal
+			quiet:Disconnect()
+			Games.Joining = false
+		end)
+	end
+	task.delay(30, ended) -- without any answer
 	local me = Players.LocalPlayer :: Player
 	local connection: RBXScriptConnection
 	connection = TeleportService.TeleportInitFailed:Connect(function(player, result, message)
 		if player == me then
 			connection:Disconnect()
+			ended()
 			Files.Log(`Refused: {message}`)
 			if helper == "Never" or table.find(GONE, result) or not ask() then
 				failed(message)
@@ -328,7 +349,7 @@ function Games.Join(place: number, server: string?, failed: (why: string) -> (),
 	end)
 	task.spawn(function() -- the copy can take a moment
 		local ok, problem = pcall(function()
-			local screen: any = Loading.Copy()
+			local screen: any = Loading.Copy(place)
 			if server then
 				TeleportService:TeleportToPlaceInstance(place, server, me, "", nil, screen)
 			else
@@ -337,6 +358,7 @@ function Games.Join(place: number, server: string?, failed: (why: string) -> (),
 		end)
 		if not ok then
 			connection:Disconnect()
+			ended()
 			Files.Log(`Refused: {problem}`)
 			failed(tostring(problem))
 		end

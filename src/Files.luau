@@ -102,6 +102,23 @@ function Files.Save(saved: Saved)
 	end)
 end
 
+-- What the next game has to know about the loading screen that it goes on with: the words on it, by their names
+local ARRIVING = `{Files.Folder}/arriving.json`
+function Files.Leave(place: number, words: { [string]: string })
+	pcall(function()
+		writefile(ARRIVING, HttpService:JSONEncode({ place = place, time = os.time(), words = words }))
+	end)
+end
+-- Only once, and only right after that. nil: one came some other way
+function Files.Arrive(place: number): { [string]: string }?
+	local ok, found = pcall(function(): any
+		local raw = readfile(ARRIVING)
+		delfile(ARRIVING)
+		return HttpService:JSONDecode(raw)
+	end)
+	return if ok and found.place == place and os.time() - found.time < 30 then found.words else nil
+end
+
 -- What happened with joining games, the oldest first. The helper writes into it too
 local LOG = `{Files.Folder}/launch-log.txt`
 local LINES = 50

@@ -614,7 +614,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		table.clear(down)
 	end)
 	on(GuiService.MenuOpened, function() -- Roblox's own, with Escape: it is below this one
-		if not board.Floats() then
+		if not board.Floats() and not Games.Joining then
 			setOpen(false)
 		end
 	end)

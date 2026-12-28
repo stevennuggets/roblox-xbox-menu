@@ -1,6 +1,7 @@
 --!strict
 -- Roblox's old loading screens, in front of today's while a game loads. Like those, they go once the game is there, or
 -- as it shows a loading screen of its own. The pictures are still the old ones.
+local CoreGui = game:GetService("CoreGui")
 local GuiService: any = game:GetService("GuiService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
@@ -18,7 +19,9 @@ local NAME = "OldLoadingScreen"
 local GRAY = Color3.fromRGB(45, 45, 45)
 local TURN = 2 -- seconds
 local FADE = 1.8 -- how much of it goes in a second
-local PATIENCE = 30 -- seconds. If this game is still there then, it stays
+local PATIENCE = 15 -- seconds. If this game is still there then, it stays
+local HOLD = 0.6 -- seconds that it stays longer after the normal way, as our script can be late there
+local FRAME = 1 / 30 -- the most that a frame counts at the end: a game that has just loaded stutters
 local DOTS = 0.2 -- seconds between two of them
 
 type Look = {
@@ -117,7 +120,7 @@ end
 
 -- A copy for Roblox to take along: it shows that in the next game until our script runs there, also in somebody else's
 -- game, whatever its docs say. Waits up to a second for the name of the game
-function Loading.Copy(): Instance?
+function Loading.Copy(place: number): Instance?
 	local screen = gethui():FindFirstChild(NAME)
 	for _ = 1, 10 do
 		if not screen or screen:GetAttribute("Named") then
@@ -125,19 +128,48 @@ function Loading.Copy(): Instance?
 		end
 		task.wait(0.1)
 	end
-	return if screen then screen:Clone() else nil
+	if not screen then
+		return nil
+	end
+	local words = {}
+	for _, name in { "Place", "Maker" } do
+		words[name] = (screen:FindFirstChild(name, true) :: any).Text
+	end
+	Files.Leave(place, words)
+	return screen:Clone()
 end
 
 -- mode: one of Loading.Modes. to: the place that one leaves this game for. Without it, it is for this game while that loads.
 -- Returns what takes it away early, or nil if it doesn't show
 function Loading.Show(mode: string, to: number?): (() -> ())?
 	local look = LOOKS[mode]
-	if not look or VRService.VREnabled or (not to and over()) or Loading.Covers() then
+	-- Roblox takes the copy from the game before away at once when this one is there, often before our script runs. So ours
+	-- goes on from it, also then, and fades
+	local arrived = if to then nil else Files.Arrive(game.PlaceId)
+	if not look or VRService.VREnabled or (not to and not arrived and over()) or Loading.Covers() then
 		return nil
+	end
+	local function done(time: number): boolean
+		if to then
+			return time > PATIENCE
+		elseif arrived then -- with a copy, Roblox's own may count as gone from the start
+			return game:IsLoaded()
+		end
+		return over()
 	end
 	local screen = Kit.New("ScreenGui", nil, { Name = NAME, IgnoreGuiInset = true, DisplayOrder = 2 ^ 31 - 1, ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 	local back: any = Kit.New("Frame", screen, { Name = "Back", BackgroundTransparency = 0, BackgroundColor3 = GRAY, Size = UDim2.fromScale(1, 1), Active = true }) -- so that nothing below gets the mouse
 	local shown = look(back, to)
+	if arrived then
+		for name, words in arrived do
+			back:FindFirstChild(name, true).Text = words
+		end
+		local home = CoreGui:FindFirstChild("TeleportGui")
+		local copy: any = if home then home:FindFirstChild(NAME) else nil
+		if copy then
+			copy.Enabled = false
+		end
+	end
 	screen.Parent = gethui()
 	task.spawn(function()
 		local ok, found = pcall(function()
@@ -148,13 +180,15 @@ function Loading.Show(mode: string, to: number?): (() -> ())?
 			screen:SetAttribute("Named", true)
 		end
 	end)
-	local time, gone, stopped = 0, 0, false
+	local time, gone, stopped, hold = 0, 0, false, if arrived then HOLD else 0
 	local step: RBXScriptConnection
 	step = RunService.RenderStepped:Connect(function(passed)
 		time += passed
 		shown.turn(time)
-		if gone > 0 or stopped or (if to then time > PATIENCE else over()) then
-			gone += passed * FADE
+		if hold > 0 and done(time) then
+			hold -= math.min(passed, FRAME)
+		elseif gone > 0 or stopped or done(time) then
+			gone += math.min(passed, FRAME) * FADE
 			back.BackgroundTransparency = gone
 			for _, one in shown.fading do
 				if one:IsA("TextLabel") then
@@ -165,7 +199,9 @@ function Loading.Show(mode: string, to: number?): (() -> ())?
 				end
 			end
 		end
-		if gone >= 1 or GuiService:GetErrorMessage() ~= "" then -- Roblox's own message has to be seen
+		-- Roblox's own message has to be seen, but not the one that Games.Join takes away
+		local problem = GuiService:GetErrorMessage() ~= "" and not (to and GuiService:GetErrorType() == Enum.ConnectionError.TeleportErrors)
+		if gone >= 1 or problem then
 			step:Disconnect()
 			screen:Destroy()
 		end
