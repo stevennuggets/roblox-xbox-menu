@@ -10,7 +10,7 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.7.0"
+Menu.Version = "2.8.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -58,9 +58,7 @@ function Menu.Start(quietly: boolean?): Window.Window
 			stop()
 		end
 		if saved.classic ~= "Off" and table.find(Classic.Modes, saved.classic) and Classic.Works() then
-			stopClassic = Classic.Start(saved.classic, window, function()
-				return saved.health
-			end)
+			stopClassic = Classic.Start(saved.classic, window, saved)
 		end
 	end
 	window = Window.New(saved, save, function(app)
@@ -114,6 +112,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 		context.setHealth = function(on: boolean)
 			saved.health = on
+			save()
+		end
+		context.today = function()
+			return saved.today
+		end
+		context.setToday = function(on: boolean)
+			saved.today = on
 			save()
 		end
 		context.shortcut = function()

@@ -18,6 +18,7 @@ type Saved = {
 	mute: boolean, -- the game makes no sound while the menu is open
 	classic: string, -- Roblox's old UI in the game: one of Classic.Modes
 	health: boolean, -- its health bar is there too if the game hides that
+	today: boolean, -- its settings have the options of Roblox's menu of today, too
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	board: { number }?, -- in VR, see Board.luau
@@ -69,7 +70,7 @@ function Files.Load(): Saved
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}
@@ -2029,11 +2030,14 @@ local Hub = (function()
 -- Roblox's old menu in the game: settings, help, the players, leaving and resetting.
 local CaptureService: any = game:GetService("CaptureService")
 local GuiService: any = game:GetService("GuiService")
+local LocalizationService: any = game:GetService("LocalizationService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local SocialService = game:GetService("SocialService")
+local SoundService: any = game:GetService("SoundService")
 local StarterGui: any = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
 
 
 local Hub = {}
@@ -2042,6 +2046,9 @@ local BLUE, GRAY = Color3.fromRGB(0, 162, 255), Color3.fromRGB(78, 84, 96)
 local HIDDEN = UDim2.new(0, 0, -1, -36)
 local STICK = 0.8 -- how far the stick has to go
 local REPEAT = 0.2 -- seconds between the steps of a slider that goes on
+local RATES = { -1, 60, 120, 144, 160, 165, 180, 200, 240 } -- frames a second. -1: Roblox's default
+local SETTLE = 0.5 -- seconds until a device is used: one goes past others to get to it
+local CAMERA = "{DefaultDeviceGuid}" -- the one that Windows says
 local OWN = "This part of the old menu can't work any more. Roblox's own menu has it. You can always open that one with Shift + Escape."
 
 type Host = {
@@ -2049,6 +2056,8 @@ type Host = {
 	xbox: boolean,
 	height: () -> number, -- of the root, in the old menu's pixels
 	own: () -> (), -- opens Roblox's own menu
+	today: () -> boolean, -- whether the settings have the options of that one, too
+	talks: () -> boolean, -- the user is in the game's voice chat
 	changed: (open: boolean) -> (),
 }
 type Hub = { Open: (page: string?) -> (), Close: () -> (), Back: () -> (), IsOpen: () -> boolean, Destroy: () -> () }
@@ -2159,7 +2168,7 @@ function Hub.New(host: Host): Hub
 		local shown: any
 		local new: any
 		local function label(text: string, x: number, faint: number): any
-			return Kit.New("TextLabel", new, { Name = "Choice", Text = text, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -120, 1, 0), TextSize = BIG, TextTransparency = faint })
+			return Kit.New("TextLabel", new, { Name = "Choice", Text = text, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -120, 1, 0), TextSize = BIG, TextTransparency = faint, TextTruncate = Enum.TextTruncate.AtEnd })
 		end
 		local function step(by: number)
 			index = (index + by - 1) % #choices + 1
@@ -2263,6 +2272,7 @@ function Hub.New(host: Host): Hub
 		return words, items, at
 	end
 	local function settingsPage(page: Page)
+		local few = xbox and not host.today() -- it had less of them
 		-- Or that the game doesn't let one choose
 		local function choice(name: string, free: boolean, choices: { string }, start: number, changed: (index: number) -> ())
 			local first = page.first
@@ -2282,7 +2292,7 @@ function Hub.New(host: Host): Hub
 		choice("Camera Mode", me.DevComputerCameraMode == Enum.DevComputerCameraMovementMode.UserChoice, cameras, cameraAt, function(index)
 			settings_.ComputerCameraMovementMode = camera[index]
 		end)
-		if not xbox then
+		if not few then
 			local moves, move, moveAt = choicesOf(Enum.ComputerMovementMode, { Default = "Default (Keyboard)", KeyboardMouse = "Keyboard + Mouse", ClickToMove = "Click to Move" }, settings_.ComputerMovementMode)
 			choice("Movement Mode", me.DevComputerMovementMode == Enum.DevComputerMovementMode.UserChoice, moves, moveAt, function(index)
 				settings_.ComputerMovementMode = move[index]
@@ -2315,7 +2325,7 @@ function Hub.New(host: Host): Hub
 			sound:Play()
 			settings_.MasterVolume = value / 10
 		end)
-		if xbox then
+		if few then
 			return
 		end
 		selector(page, "Fullscreen", { "On", "Off" }, if settings_:InFullScreen() then 1 else 2, function()
@@ -2400,6 +2410,172 @@ function Hub.New(host: Host): Hub
 			close()
 			host.own()
 		end)
+	end
+	-- What Roblox's menu of today has on top of the old settings, as far as a script can change it. What this Roblox doesn't know has no row
+	local function todayPage(page: Page)
+		local enums: any = Enum
+		local vr = VRService.VREnabled
+		local function try(read: () -> any): any
+			local ok, value = pcall(read)
+			return if ok then value else nil
+		end
+		local function now(key: string): any
+			return try(function()
+				return settings_[key]
+			end)
+		end
+		local function pick(name: string, words: { string }, values: { any }, value: any, set: (value: any) -> ())
+			selector(page, name, words, table.find(values, value) or 1, function(index)
+				set(values[index])
+			end)
+		end
+		local function onOff(name: string, key: string, on: any, off: any, words: { string }?, write: string?)
+			local value = now(key)
+			if value ~= nil then
+				pick(name, words or { "On", "Off" }, { on, off }, if value == off then off else on, function(to)
+					settings_[write or key] = to
+				end)
+			end
+		end
+		local function oneOf(name: string, key: string, kind: string, names: { [string]: string })
+			local value = now(key)
+			if value ~= nil then
+				local words, items = choicesOf(enums[kind], names, value)
+				pick(name, words, items, value, function(to)
+					settings_[key] = to
+				end)
+			end
+		end
+		local function part(name: string, key: string, whole: number) -- of 10 blocks
+			local value = now(key)
+			if value ~= nil then
+				slider(page, name, math.round(value / whole * 10), 0, function(to)
+					settings_[key] = to / 10 * whole
+				end)
+			end
+		end
+		local function device(name: string, words: { string }, ids: { string }, id: string?, use: (id: string) -> ())
+			local last: string? = nil
+			if #words > 0 and #words == #ids then
+				pick(name, words, ids, id, function(to)
+					last = to
+					task.delay(SETTLE, function()
+						if last == to then
+							use(to)
+						end
+					end)
+				end)
+			end
+		end
+		local function sound(name: string, kind: string)
+			pcall(function()
+				local names, ids, at = SoundService[`Get{kind}Devices`](SoundService)
+				local words = table.clone(names)
+				if ids[1] == "" then
+					words[1] = `Default ({names[1]})`
+				end
+				device(name, words, ids, ids[at], function(id)
+					SoundService[`Set{kind}Device`](SoundService, names[table.find(ids, id) :: number], id)
+				end)
+			end)
+		end
+
+		if host.talks() then
+			part("Voice Chat Volume", "VoiceChatVolume", 2)
+			sound("Input Device", "Input")
+		end
+		sound("Output Device", "Output")
+
+		local translated = try(function()
+			return LocalizationService:GetIsLoadingInternalTranslations()
+		end)
+		if translated ~= nil then
+			pick("Automatic Translations", { "On", "Off" }, { true, false }, translated, function(to)
+				LocalizationService:IsLoadingInternalTranslationsSettingChanged(to)
+			end)
+		end
+		onOff("Chat Translation", "ChatTranslationEnabled", true, false)
+		onOff("View Untranslated Chat", "ChatTranslationToggleEnabled", true, false)
+
+		local scales = try(function()
+			return GuiService:GetUIScaleOptions()
+		end)
+		if scales then
+			local words, values = { "Automatic" }, { 0 }
+			for index, value in scales.values do
+				if scales.enabled[index] then
+					table.insert(words, `{value}%`)
+					table.insert(values, value)
+				end
+			end
+			if #values > 1 then -- not in a small window
+				pick("UI Scale", words, values, scales.savedHundredths, function(to)
+					GuiService:SetUIScaleMultiplier(to)
+				end)
+			end
+		end
+		oneOf("Text Size", "PreferredTextSize", "PreferredTextSize", { Medium = "Default" })
+		part("Background Transparency", "PreferredTransparency", 1)
+		onOff("Performance Stats", "PerformanceStatsVisible", true, false)
+		onOff("MicroProfiler", "OnScreenProfilerEnabled", true, false)
+		onOff("Haptics", "HapticStrength", 1, 0)
+		onOff("Reduce Motion", "ReducedMotion", true, false)
+		if vr then
+			oneOf("VR Comfort", "VRComfortSetting", "VRComfortSetting", {})
+			-- These three count while that is "Custom". As in Roblox's menu, the options themselves are only written
+			onOff("Custom: Vignette", "VignetteEnabled", true, false, nil, "VignetteEnabledCustomOption")
+			onOff("Custom: Stepped Turning", "VRSmoothRotationEnabled", false, true, nil, "VRSmoothRotationEnabledCustomOption")
+			onOff("Custom: Fixed Camera", "VRThirdPersonFollowCamEnabled", false, true, nil, "VRThirdPersonFollowCamEnabledCustomOption")
+			oneOf("VR Safety Bubble", "VRSafetyBubbleMode", "VRSafetyBubbleMode", { NoOne = "No One", OnlyFriends = "Only Friends" })
+		elseif now("FramerateCap") ~= nil then -- VR has no limit
+			local words: { string } = {}
+			for index, rate in RATES do
+				words[index] = `{rate} FPS`
+			end
+			words[1] = `Default ({settings_:GetDefaultFramerateCap()} FPS)`
+			pick("Maximum Frame Rate", words, RATES, now("FramerateCap"), function(to)
+				settings_.FramerateCap = to
+			end)
+		end
+		if vr or now("HasEverUsedVR") then
+			local on = now("VREnabled")
+			pick("VR", { if on then "On" else "On (restart pending)", if on then "Off (restart pending)" else "Off" }, { true, false }, on, function(to)
+				settings_.VREnabled = to
+			end)
+		end
+
+		if not vr and now("IsUsingCameraYInverted") then
+			onOff("Camera Inverted", "CameraYInverted", true, false)
+		end
+		pcall(function()
+			local words, ids = { "System Default" }, { CAMERA }
+			for id, word in (game :: any):GetService("VideoCaptureService"):GetCameraDevices() do
+				table.insert(words, word)
+				table.insert(ids, id)
+			end
+			if #ids > 1 then
+				device("Video Camera", words, ids, now("DefaultCameraID"), function(id)
+					settings_.DefaultCameraID = id
+				end)
+			end
+		end)
+		if UserInputService.KeyboardEnabled then
+			onOff("UI Navigation Toggle", "UiNavigationKeyBindEnabled", true, false)
+		end
+		onOff("People's Names", "PlayerNamesEnabled", true, false, { "Show", "Hide" })
+		local function press(name: string, text: string, run: () -> ())
+			local new = Kit.Button(row(page, name), "Press", text, UDim2.fromOffset(300, 44), UDim2.new(1, -401, 0.5, -22), false, function()
+				close()
+				run()
+			end)
+			page.first = page.first or new
+		end
+		press("Developer Console", "Open", function()
+			pcall(function()
+				StarterGui:SetCore("DevConsoleVisible", true)
+			end)
+		end)
+		press("All Other Options", "Open Roblox's Menu", host.own)
 	end
 	local function reportPage(page: Page)
 		titled(page, 20, "Report", OWN)
@@ -2503,7 +2679,12 @@ function Hub.New(host: Host): Hub
 	local big = if xbox then "@2x" else ""
 	tabs = {
 		{ name = "Players", icon = "PlayersTabIcon", size = Vector2.new(44, 37), x = 15, wide = 150, build = playersPage },
-		{ name = "Settings", icon = `GameSettingsTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(45, 45), x = if xbox then 0 else 15, wide = if xbox then 280 else 169, build = settingsPage },
+		{ name = "Settings", icon = `GameSettingsTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(45, 45), x = if xbox then 0 else 15, wide = if xbox then 280 else 169, build = function(page)
+			settingsPage(page)
+			if host.today() then
+				todayPage(page)
+			end
+		end },
 		{ name = "Report", icon = "ReportAbuseTab", size = Vector2.new(36, 43), x = 20, wide = 150, build = reportPage },
 		{ name = "Help", icon = `HelpTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(44, 44), x = if xbox then 0 else 10, wide = if xbox then 210 else 130, build = helpPage },
 		{ name = "Record", icon = "RecordTab", size = Vector2.new(41, 40), x = 5, wide = 130, build = recordPage },
@@ -2964,6 +3145,7 @@ local HURT = "rbxassetid://34854607"
 local COLORS = { { 0.1, Color3.fromRGB(255, 28, 0) }, { 0.5, Color3.fromRGB(250, 235, 0) }, { 0.8, Color3.fromRGB(27, 252, 107) } } :: { { any } }
 local TODAY = { { "TopBarApp", "TopBarApp" }, { "PlayerList" } } -- Roblox's own, in CoreGui
 
+type Wishes = { health: boolean, today: boolean } -- see Files.Saved. They can change at any time
 type Menu = { IsOpen: () -> boolean, Close: () -> () } -- the Xbox menu
 
 -- If this executor lets us have Escape and Tab
@@ -2992,8 +3174,8 @@ function Classic.ColorOf(health: number): Color3
 	return Color3.new(sum.X, sum.Y, sum.Z)
 end
 
--- mode: one of Classic.Modes, but not "Off". healthy: whether the health bar is there too if the game hides it. Returns what takes it all away again
-function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> ()
+-- mode: one of Classic.Modes, but not "Off". Returns what takes it all away again
+function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 	local xbox = mode == "Xbox 2019"
 	local me = Players.LocalPlayer :: Player
 	local gui = Kit.New("ScreenGui", nil, { Name = "OldRobloxUI", ResetOnSpawn = false, DisplayOrder = ORDER, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
@@ -3180,6 +3362,12 @@ function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> 
 	-- --- what it opens ---
 	hub = Hub.New({
 		root = body, xbox = xbox, own = own,
+		today = function()
+			return wishes.today
+		end,
+		talks = function()
+			return voice() ~= nil
+		end,
 		height = function()
 			return body.AbsoluteSize.Y / scale.Scale
 		end,
@@ -3268,7 +3456,7 @@ function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> 
 				end
 			end
 		end
-		holder.Visible = healthy() or core("Health")
+		holder.Visible = wishes.health or core("Health")
 		if xbox then
 			local first = board.stats[1]
 			stat.Visible, stat.Position = first ~= nil and scores, UDim2.fromOffset(0, if holder.Visible then 54 else 0)
@@ -3459,6 +3647,8 @@ type Context = App & {
 	setClassic: (mode: string) -> (),
 	health: () -> boolean, -- its health bar is always there
 	setHealth: (on: boolean) -> (),
+	today: () -> boolean, -- its settings have the options of today, too
+	setToday: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -5417,8 +5607,8 @@ function Console.New(context: Context): Console
 		screen.left = left
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Classic" })
 		-- count: how many buttons it has. Returns the words below them, too
-		local function column(x: number, title: string, count: number): (Frame, TextLabel)
-			local new = frame(page, x, 275, 765, 630, { Name = title })
+		local function column(x: number, y: number, title: string, count: number): (Frame, TextLabel)
+			local new = frame(page, x, 275 + y, 765, 245, { Name = title })
 			text(new, title, 28, 26, -4, 520, 30, { TextYAlignment = Enum.TextYAlignment.Bottom })
 			return new, text(new, "", 24, 26, 50 + count * 85, 520, 110, {
 				Name = "About", Font = BOLD, TextColor3 = DIM, TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER, TextYAlignment = Enum.TextYAlignment.Top,
@@ -5434,7 +5624,7 @@ function Console.New(context: Context): Console
 			pressable(new, 4, run)
 			return text(new, name, 36, 72, 0, 440, 75, { Name = "State" }), dot
 		end
-		local modes, about = column(75, "Version", #Classic.Modes)
+		local modes, about = column(75, 0, "Version", #Classic.Modes)
 		local dots: { Frame } = {}
 		local function showMode()
 			local now = classicOf()
@@ -5454,18 +5644,24 @@ function Console.New(context: Context): Console
 		end
 		showMode()
 		filled(page, 840, 275, 2, 615, Color3.fromRGB(151, 151, 151))
-		local health, more = column(840, "Always Show Health Bar", 1)
-		local showHealth: () -> ()
-		local state, light = status(health, "Health", 1, function()
-			context.setHealth(not context.health())
-			showHealth()
-		end)
-		function showHealth()
-			local on = context.health()
-			state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
-			more.Text = if on then "The old health bar is always there. Games with their own then have two" else "Games can hide the old health bar, as they could back then"
+		local function onOff(y: number, title: string, name: string, get: () -> boolean, set: (on: boolean) -> (), enabled: string, disabled: string)
+			local parent, more = column(840, y, title, 1)
+			local show: () -> ()
+			local state, light = status(parent, name, 1, function()
+				set(not get())
+				show()
+			end)
+			function show()
+				local on = get()
+				state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
+				more.Text = if on then enabled else disabled
+			end
+			show()
 		end
-		showHealth()
+		onOff(0, "Always Show Health Bar", "Health", context.health, context.setHealth,
+			"The old health bar is always there. Games with their own then have two", "Games can hide the old health bar, as they could back then")
+		onOff(252, "Options of Today", "Today", context.today, context.setToday,
+			"The settings of the old menu also have the options of Roblox's menu of today", "The old menu has only the settings from back then")
 		context.focus(page)
 	end
 	local function openSettings()
@@ -7676,7 +7872,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.7.0"
+Menu.Version = "2.8.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -7724,9 +7920,7 @@ function Menu.Start(quietly: boolean?): Window.Window
 			stop()
 		end
 		if saved.classic ~= "Off" and table.find(Classic.Modes, saved.classic) and Classic.Works() then
-			stopClassic = Classic.Start(saved.classic, window, function()
-				return saved.health
-			end)
+			stopClassic = Classic.Start(saved.classic, window, saved)
 		end
 	end
 	window = Window.New(saved, save, function(app)
@@ -7780,6 +7974,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 		context.setHealth = function(on: boolean)
 			saved.health = on
+			save()
+		end
+		context.today = function()
+			return saved.today
+		end
+		context.setToday = function(on: boolean)
+			saved.today = on
 			save()
 		end
 		context.shortcut = function()

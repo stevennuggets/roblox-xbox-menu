@@ -17,6 +17,7 @@ export type Saved = {
 	mute: boolean, -- the game makes no sound while the menu is open
 	classic: string, -- Roblox's old UI in the game: one of Classic.Modes
 	health: boolean, -- its health bar is there too if the game hides that
+	today: boolean, -- its settings have the options of Roblox's menu of today, too
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	board: { number }?, -- in VR, see Board.luau
@@ -68,7 +69,7 @@ function Files.Load(): Saved
 	return {
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, visited = visited,
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
 	}

@@ -228,7 +228,7 @@ local services = {
 		JSONDecode = function(_, text) return serde.decode("json", text) end,
 	},
 	TeleportService = {}, -- the tests that use these replace them
-	AvatarEditorService = {}, SocialService = {}, CaptureService = {}, StarterGui = {}, Teams = {},
+	AvatarEditorService = {}, SocialService = {}, CaptureService = {}, LocalizationService = {}, StarterGui = {}, Teams = {},
 	ContextActionService = {
 		BindActionAtPriority = function(_, name, fn, _, _, ...) bound[name] = { fn = fn, keys = { ... } } end,
 		UnbindAction = function(_, name) bound[name] = nil end,

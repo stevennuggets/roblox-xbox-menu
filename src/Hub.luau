@@ -2,11 +2,14 @@
 -- Roblox's old menu in the game: settings, help, the players, leaving and resetting.
 local CaptureService: any = game:GetService("CaptureService")
 local GuiService: any = game:GetService("GuiService")
+local LocalizationService: any = game:GetService("LocalizationService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local SocialService = game:GetService("SocialService")
+local SoundService: any = game:GetService("SoundService")
 local StarterGui: any = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
 
 local Cursor = require("./Cursor")
 local Files = require("./Files")
@@ -18,6 +21,9 @@ local BLUE, GRAY = Color3.fromRGB(0, 162, 255), Color3.fromRGB(78, 84, 96)
 local HIDDEN = UDim2.new(0, 0, -1, -36)
 local STICK = 0.8 -- how far the stick has to go
 local REPEAT = 0.2 -- seconds between the steps of a slider that goes on
+local RATES = { -1, 60, 120, 144, 160, 165, 180, 200, 240 } -- frames a second. -1: Roblox's default
+local SETTLE = 0.5 -- seconds until a device is used: one goes past others to get to it
+local CAMERA = "{DefaultDeviceGuid}" -- the one that Windows says
 local OWN = "This part of the old menu can't work any more. Roblox's own menu has it. You can always open that one with Shift + Escape."
 
 export type Host = {
@@ -25,6 +31,8 @@ export type Host = {
 	xbox: boolean,
 	height: () -> number, -- of the root, in the old menu's pixels
 	own: () -> (), -- opens Roblox's own menu
+	today: () -> boolean, -- whether the settings have the options of that one, too
+	talks: () -> boolean, -- the user is in the game's voice chat
 	changed: (open: boolean) -> (),
 }
 export type Hub = { Open: (page: string?) -> (), Close: () -> (), Back: () -> (), IsOpen: () -> boolean, Destroy: () -> () }
@@ -135,7 +143,7 @@ function Hub.New(host: Host): Hub
 		local shown: any
 		local new: any
 		local function label(text: string, x: number, faint: number): any
-			return Kit.New("TextLabel", new, { Name = "Choice", Text = text, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -120, 1, 0), TextSize = BIG, TextTransparency = faint })
+			return Kit.New("TextLabel", new, { Name = "Choice", Text = text, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -120, 1, 0), TextSize = BIG, TextTransparency = faint, TextTruncate = Enum.TextTruncate.AtEnd })
 		end
 		local function step(by: number)
 			index = (index + by - 1) % #choices + 1
@@ -239,6 +247,7 @@ function Hub.New(host: Host): Hub
 		return words, items, at
 	end
 	local function settingsPage(page: Page)
+		local few = xbox and not host.today() -- it had less of them
 		-- Or that the game doesn't let one choose
 		local function choice(name: string, free: boolean, choices: { string }, start: number, changed: (index: number) -> ())
 			local first = page.first
@@ -258,7 +267,7 @@ function Hub.New(host: Host): Hub
 		choice("Camera Mode", me.DevComputerCameraMode == Enum.DevComputerCameraMovementMode.UserChoice, cameras, cameraAt, function(index)
 			settings_.ComputerCameraMovementMode = camera[index]
 		end)
-		if not xbox then
+		if not few then
 			local moves, move, moveAt = choicesOf(Enum.ComputerMovementMode, { Default = "Default (Keyboard)", KeyboardMouse = "Keyboard + Mouse", ClickToMove = "Click to Move" }, settings_.ComputerMovementMode)
 			choice("Movement Mode", me.DevComputerMovementMode == Enum.DevComputerMovementMode.UserChoice, moves, moveAt, function(index)
 				settings_.ComputerMovementMode = move[index]
@@ -291,7 +300,7 @@ function Hub.New(host: Host): Hub
 			sound:Play()
 			settings_.MasterVolume = value / 10
 		end)
-		if xbox then
+		if few then
 			return
 		end
 		selector(page, "Fullscreen", { "On", "Off" }, if settings_:InFullScreen() then 1 else 2, function()
@@ -376,6 +385,172 @@ function Hub.New(host: Host): Hub
 			close()
 			host.own()
 		end)
+	end
+	-- What Roblox's menu of today has on top of the old settings, as far as a script can change it. What this Roblox doesn't know has no row
+	local function todayPage(page: Page)
+		local enums: any = Enum
+		local vr = VRService.VREnabled
+		local function try(read: () -> any): any
+			local ok, value = pcall(read)
+			return if ok then value else nil
+		end
+		local function now(key: string): any
+			return try(function()
+				return settings_[key]
+			end)
+		end
+		local function pick(name: string, words: { string }, values: { any }, value: any, set: (value: any) -> ())
+			selector(page, name, words, table.find(values, value) or 1, function(index)
+				set(values[index])
+			end)
+		end
+		local function onOff(name: string, key: string, on: any, off: any, words: { string }?, write: string?)
+			local value = now(key)
+			if value ~= nil then
+				pick(name, words or { "On", "Off" }, { on, off }, if value == off then off else on, function(to)
+					settings_[write or key] = to
+				end)
+			end
+		end
+		local function oneOf(name: string, key: string, kind: string, names: { [string]: string })
+			local value = now(key)
+			if value ~= nil then
+				local words, items = choicesOf(enums[kind], names, value)
+				pick(name, words, items, value, function(to)
+					settings_[key] = to
+				end)
+			end
+		end
+		local function part(name: string, key: string, whole: number) -- of 10 blocks
+			local value = now(key)
+			if value ~= nil then
+				slider(page, name, math.round(value / whole * 10), 0, function(to)
+					settings_[key] = to / 10 * whole
+				end)
+			end
+		end
+		local function device(name: string, words: { string }, ids: { string }, id: string?, use: (id: string) -> ())
+			local last: string? = nil
+			if #words > 0 and #words == #ids then
+				pick(name, words, ids, id, function(to)
+					last = to
+					task.delay(SETTLE, function()
+						if last == to then
+							use(to)
+						end
+					end)
+				end)
+			end
+		end
+		local function sound(name: string, kind: string)
+			pcall(function()
+				local names, ids, at = SoundService[`Get{kind}Devices`](SoundService)
+				local words = table.clone(names)
+				if ids[1] == "" then
+					words[1] = `Default ({names[1]})`
+				end
+				device(name, words, ids, ids[at], function(id)
+					SoundService[`Set{kind}Device`](SoundService, names[table.find(ids, id) :: number], id)
+				end)
+			end)
+		end
+
+		if host.talks() then
+			part("Voice Chat Volume", "VoiceChatVolume", 2)
+			sound("Input Device", "Input")
+		end
+		sound("Output Device", "Output")
+
+		local translated = try(function()
+			return LocalizationService:GetIsLoadingInternalTranslations()
+		end)
+		if translated ~= nil then
+			pick("Automatic Translations", { "On", "Off" }, { true, false }, translated, function(to)
+				LocalizationService:IsLoadingInternalTranslationsSettingChanged(to)
+			end)
+		end
+		onOff("Chat Translation", "ChatTranslationEnabled", true, false)
+		onOff("View Untranslated Chat", "ChatTranslationToggleEnabled", true, false)
+
+		local scales = try(function()
+			return GuiService:GetUIScaleOptions()
+		end)
+		if scales then
+			local words, values = { "Automatic" }, { 0 }
+			for index, value in scales.values do
+				if scales.enabled[index] then
+					table.insert(words, `{value}%`)
+					table.insert(values, value)
+				end
+			end
+			if #values > 1 then -- not in a small window
+				pick("UI Scale", words, values, scales.savedHundredths, function(to)
+					GuiService:SetUIScaleMultiplier(to)
+				end)
+			end
+		end
+		oneOf("Text Size", "PreferredTextSize", "PreferredTextSize", { Medium = "Default" })
+		part("Background Transparency", "PreferredTransparency", 1)
+		onOff("Performance Stats", "PerformanceStatsVisible", true, false)
+		onOff("MicroProfiler", "OnScreenProfilerEnabled", true, false)
+		onOff("Haptics", "HapticStrength", 1, 0)
+		onOff("Reduce Motion", "ReducedMotion", true, false)
+		if vr then
+			oneOf("VR Comfort", "VRComfortSetting", "VRComfortSetting", {})
+			-- These three count while that is "Custom". As in Roblox's menu, the options themselves are only written
+			onOff("Custom: Vignette", "VignetteEnabled", true, false, nil, "VignetteEnabledCustomOption")
+			onOff("Custom: Stepped Turning", "VRSmoothRotationEnabled", false, true, nil, "VRSmoothRotationEnabledCustomOption")
+			onOff("Custom: Fixed Camera", "VRThirdPersonFollowCamEnabled", false, true, nil, "VRThirdPersonFollowCamEnabledCustomOption")
+			oneOf("VR Safety Bubble", "VRSafetyBubbleMode", "VRSafetyBubbleMode", { NoOne = "No One", OnlyFriends = "Only Friends" })
+		elseif now("FramerateCap") ~= nil then -- VR has no limit
+			local words: { string } = {}
+			for index, rate in RATES do
+				words[index] = `{rate} FPS`
+			end
+			words[1] = `Default ({settings_:GetDefaultFramerateCap()} FPS)`
+			pick("Maximum Frame Rate", words, RATES, now("FramerateCap"), function(to)
+				settings_.FramerateCap = to
+			end)
+		end
+		if vr or now("HasEverUsedVR") then
+			local on = now("VREnabled")
+			pick("VR", { if on then "On" else "On (restart pending)", if on then "Off (restart pending)" else "Off" }, { true, false }, on, function(to)
+				settings_.VREnabled = to
+			end)
+		end
+
+		if not vr and now("IsUsingCameraYInverted") then
+			onOff("Camera Inverted", "CameraYInverted", true, false)
+		end
+		pcall(function()
+			local words, ids = { "System Default" }, { CAMERA }
+			for id, word in (game :: any):GetService("VideoCaptureService"):GetCameraDevices() do
+				table.insert(words, word)
+				table.insert(ids, id)
+			end
+			if #ids > 1 then
+				device("Video Camera", words, ids, now("DefaultCameraID"), function(id)
+					settings_.DefaultCameraID = id
+				end)
+			end
+		end)
+		if UserInputService.KeyboardEnabled then
+			onOff("UI Navigation Toggle", "UiNavigationKeyBindEnabled", true, false)
+		end
+		onOff("People's Names", "PlayerNamesEnabled", true, false, { "Show", "Hide" })
+		local function press(name: string, text: string, run: () -> ())
+			local new = Kit.Button(row(page, name), "Press", text, UDim2.fromOffset(300, 44), UDim2.new(1, -401, 0.5, -22), false, function()
+				close()
+				run()
+			end)
+			page.first = page.first or new
+		end
+		press("Developer Console", "Open", function()
+			pcall(function()
+				StarterGui:SetCore("DevConsoleVisible", true)
+			end)
+		end)
+		press("All Other Options", "Open Roblox's Menu", host.own)
 	end
 	local function reportPage(page: Page)
 		titled(page, 20, "Report", OWN)
@@ -479,7 +654,12 @@ function Hub.New(host: Host): Hub
 	local big = if xbox then "@2x" else ""
 	tabs = {
 		{ name = "Players", icon = "PlayersTabIcon", size = Vector2.new(44, 37), x = 15, wide = 150, build = playersPage },
-		{ name = "Settings", icon = `GameSettingsTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(45, 45), x = if xbox then 0 else 15, wide = if xbox then 280 else 169, build = settingsPage },
+		{ name = "Settings", icon = `GameSettingsTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(45, 45), x = if xbox then 0 else 15, wide = if xbox then 280 else 169, build = function(page)
+			settingsPage(page)
+			if host.today() then
+				todayPage(page)
+			end
+		end },
 		{ name = "Report", icon = "ReportAbuseTab", size = Vector2.new(36, 43), x = 20, wide = 150, build = reportPage },
 		{ name = "Help", icon = `HelpTab{big}`, size = if xbox then Vector2.new(90, 90) else Vector2.new(44, 44), x = if xbox then 0 else 10, wide = if xbox then 210 else 130, build = helpPage },
 		{ name = "Record", icon = "RecordTab", size = Vector2.new(41, 40), x = 5, wide = 130, build = recordPage },

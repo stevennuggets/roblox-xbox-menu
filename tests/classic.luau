@@ -303,6 +303,45 @@ h.test(function()
 	is(serde.decode("json", h.files["DrawerUI/xbox/saved.json"]).health, true, "it is remembered")
 	click(page:find("Health"))
 	is(healthy(), false, "and off again")
+	-- today's options in the old settings
+	for key, value in { FramerateCap = 144, HapticStrength = 1, ReducedMotion = false, VoiceChatVolume = 1, VRComfortSetting = Enum.VRComfortSetting.Normal, VignetteEnabled = false, VREnabled = true, HasEverUsedVR = false } do choices[key] = value end
+	choices.GetDefaultFramerateCap = function() return 60 end
+	local used = {}
+	services.SoundService.fake.GetOutputDevices = function() return { "Speakers", "Speakers", "Headset" }, { "", "a", "b" }, 2 end
+	services.SoundService.fake.SetOutputDevice = function(_, name, id) table.insert(used, `{name} {id}`) end
+	choices.SavedQualityLevel = Enum.SavedQualitySetting.Automatic
+	local function settingsOf(seen)
+		press("Main", Key.Escape) -- closes the Xbox menu
+		press("Main", Key.Escape) press("HubKeys", Key.ButtonR1)
+		seen(root:find("OldRobloxUI"):find("View"):find("Settings"))
+		press("Main", Key.Escape)
+		M.Open()
+	end
+	settingsOf(function(at) is(`{at:find("Haptics")} {at:find("Fullscreen") ~= nil}`, "nil true", "only the old ones at first") end)
+	click(page:find("Today"))
+	is(page:find("Today"):find("State").Text, "Enabled", "today's are wanted")
+	settingsOf(function(at)
+		local function step(name, code) gui.SelectedCoreObject = at:find(name):find("Control") arrow(code, true) arrow(code, false) end
+		is(`{at:find("Maximum Frame Rate"):find("Choice").Text} {at:find("Voice Chat Volume")} {at:find("VR Comfort")} {at:find("VR")} {at:find("Text Size")}`, "144 FPS nil nil nil nil", "without voice chat, VR, or what this Roblox doesn't know")
+		step("Maximum Frame Rate", Key.Right)
+		step("Haptics", Key.Right)
+		step("Reduce Motion", Key.Right)
+		is(`{choices.FramerateCap} {choices.HapticStrength} {choices.ReducedMotion}`, "160 0 true", "they change Roblox's settings")
+		step("Output Device", Key.Right) step("Output Device", Key.Right)
+		is(`{#used} {at:find("Output Device"):find("Choice").Text}`, "0 Default (Speakers)", "going past a device doesn't use it")
+		task.wait(0.6)
+		is(table.concat(used, ", "), "Speakers ", "only the one where it stops")
+	end)
+	click(page:find("Xbox 2019"))
+	talk.group, h.vr.VREnabled = "1", true
+	settingsOf(function(at)
+		is(`{at:find("Fullscreen") ~= nil} {at:find("Voice Chat Volume") ~= nil} {at:find("VR Comfort"):find("Choice").Text} {at:find("Maximum Frame Rate")}`, "true true Normal nil", "the Xbox has them too, and VR its own")
+		gui.SelectedCoreObject = at:find("Custom: Vignette"):find("Control")
+		arrow(Key.Right, true) arrow(Key.Right, false)
+		is(`{choices.VignetteEnabled} {choices.VignetteEnabledCustomOption}`, "false true", "read from one, written to the other, as Roblox does")
+	end)
+	talk.group, h.vr.VREnabled = "", false
+	click(page:find("PC 2016"))
 	core.Health = true
 	click(page:find("Off"))
 	is(`{root:find("OldRobloxUI")} {today.Enabled} {theirs.Enabled} {bound.OldUiMain}`, "nil true false nil", "all is as it was")

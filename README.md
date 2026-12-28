@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.7.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.8.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -33,6 +33,8 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
   Escape opens the old settings, and Tab the leaderboard. On a gamepad, Start opens the old round menu with both. Press a player in the leaderboard, or A on one, for a friend request, blocking or reporting. "Gamepad Sensitivity" in the settings is new: the old menu had only one for the mouse. Shift + Escape opens Roblox's own menu. That one is still needed to report somebody and to record videos. If you are in the game's voice chat, a microphone in the bar and in the round menu mutes and unmutes you. It needs an executor that can use Roblox's own keys: in others, this box isn't there.
 
   Games can hide the old health bar, as they could back then. With "Always Show Health Bar" it is there in every game. It is off at first, as a game with its own health bar then has two.
+
+  "Options of Today" adds what Roblox's menu of today has to the old settings, below the old ones: sound devices, translations, text size, performance stats, haptics, frame rate, VR and more. It is off at first. What a script can't change has no row: connecting voice chat, chat summaries, rephrased messages, the game's language, the language of chat translation, translation feedback, chat notifications, your badges and your account. The last button opens Roblox's own menu for those.
 - "Autoload" in the settings runs the menu again in the next game, when you go there from a game it runs in: with "Play" or "Join", or when the game sends you to another place. There it stays closed until you press the shortcut. It needs an executor with `queue_on_teleport`. For the games you start from Roblox itself, put this into the executor's folder for scripts that run by themselves, often called `autoexec`:
 
   ```lua

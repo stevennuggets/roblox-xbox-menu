@@ -27,6 +27,7 @@ local HURT = "rbxassetid://34854607"
 local COLORS = { { 0.1, Color3.fromRGB(255, 28, 0) }, { 0.5, Color3.fromRGB(250, 235, 0) }, { 0.8, Color3.fromRGB(27, 252, 107) } } :: { { any } }
 local TODAY = { { "TopBarApp", "TopBarApp" }, { "PlayerList" } } -- Roblox's own, in CoreGui
 
+export type Wishes = { health: boolean, today: boolean } -- see Files.Saved. They can change at any time
 export type Menu = { IsOpen: () -> boolean, Close: () -> () } -- the Xbox menu
 
 -- If this executor lets us have Escape and Tab
@@ -55,8 +56,8 @@ function Classic.ColorOf(health: number): Color3
 	return Color3.new(sum.X, sum.Y, sum.Z)
 end
 
--- mode: one of Classic.Modes, but not "Off". healthy: whether the health bar is there too if the game hides it. Returns what takes it all away again
-function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> ()
+-- mode: one of Classic.Modes, but not "Off". Returns what takes it all away again
+function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 	local xbox = mode == "Xbox 2019"
 	local me = Players.LocalPlayer :: Player
 	local gui = Kit.New("ScreenGui", nil, { Name = "OldRobloxUI", ResetOnSpawn = false, DisplayOrder = ORDER, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
@@ -243,6 +244,12 @@ function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> 
 	-- --- what it opens ---
 	hub = Hub.New({
 		root = body, xbox = xbox, own = own,
+		today = function()
+			return wishes.today
+		end,
+		talks = function()
+			return voice() ~= nil
+		end,
 		height = function()
 			return body.AbsoluteSize.Y / scale.Scale
 		end,
@@ -331,7 +338,7 @@ function Classic.Start(mode: string, menu: Menu, healthy: () -> boolean): () -> 
 				end
 			end
 		end
-		holder.Visible = healthy() or core("Health")
+		holder.Visible = wishes.health or core("Health")
 		if xbox then
 			local first = board.stats[1]
 			stat.Visible, stat.Position = first ~= nil and scores, UDim2.fromOffset(0, if holder.Visible then 54 else 0)

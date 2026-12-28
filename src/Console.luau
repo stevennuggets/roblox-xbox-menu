@@ -49,6 +49,8 @@ export type Context = App & {
 	setClassic: (mode: string) -> (),
 	health: () -> boolean, -- its health bar is always there
 	setHealth: (on: boolean) -> (),
+	today: () -> boolean, -- its settings have the options of today, too
+	setToday: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -2007,8 +2009,8 @@ function Console.New(context: Context): Console
 		screen.left = left
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Classic" })
 		-- count: how many buttons it has. Returns the words below them, too
-		local function column(x: number, title: string, count: number): (Frame, TextLabel)
-			local new = frame(page, x, 275, 765, 630, { Name = title })
+		local function column(x: number, y: number, title: string, count: number): (Frame, TextLabel)
+			local new = frame(page, x, 275 + y, 765, 245, { Name = title })
 			text(new, title, 28, 26, -4, 520, 30, { TextYAlignment = Enum.TextYAlignment.Bottom })
 			return new, text(new, "", 24, 26, 50 + count * 85, 520, 110, {
 				Name = "About", Font = BOLD, TextColor3 = DIM, TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextXAlignment = CENTER, TextYAlignment = Enum.TextYAlignment.Top,
@@ -2024,7 +2026,7 @@ function Console.New(context: Context): Console
 			pressable(new, 4, run)
 			return text(new, name, 36, 72, 0, 440, 75, { Name = "State" }), dot
 		end
-		local modes, about = column(75, "Version", #Classic.Modes)
+		local modes, about = column(75, 0, "Version", #Classic.Modes)
 		local dots: { Frame } = {}
 		local function showMode()
 			local now = classicOf()
@@ -2044,18 +2046,24 @@ function Console.New(context: Context): Console
 		end
 		showMode()
 		filled(page, 840, 275, 2, 615, Color3.fromRGB(151, 151, 151))
-		local health, more = column(840, "Always Show Health Bar", 1)
-		local showHealth: () -> ()
-		local state, light = status(health, "Health", 1, function()
-			context.setHealth(not context.health())
-			showHealth()
-		end)
-		function showHealth()
-			local on = context.health()
-			state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
-			more.Text = if on then "The old health bar is always there. Games with their own then have two" else "Games can hide the old health bar, as they could back then"
+		local function onOff(y: number, title: string, name: string, get: () -> boolean, set: (on: boolean) -> (), enabled: string, disabled: string)
+			local parent, more = column(840, y, title, 1)
+			local show: () -> ()
+			local state, light = status(parent, name, 1, function()
+				set(not get())
+				show()
+			end)
+			function show()
+				local on = get()
+				state.Text, light.BackgroundColor3 = if on then "Enabled" else "Disabled", if on then ENABLED else DISABLED
+				more.Text = if on then enabled else disabled
+			end
+			show()
 		end
-		showHealth()
+		onOff(0, "Always Show Health Bar", "Health", context.health, context.setHealth,
+			"The old health bar is always there. Games with their own then have two", "Games can hide the old health bar, as they could back then")
+		onOff(252, "Options of Today", "Today", context.today, context.setToday,
+			"The settings of the old menu also have the options of Roblox's menu of today", "The old menu has only the settings from back then")
 		context.focus(page)
 	end
 	local function openSettings()
