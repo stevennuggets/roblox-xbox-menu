@@ -100,7 +100,8 @@ function Arrow.New(): (on: boolean) -> ()
 					others = now
 				end
 				local kind = UserInputService:GetLastInputType()
-				if VRService.VREnabled or (image ~= NEAR and UserInputService.MouseIcon ~= "") then -- the game has its own
+				local mouse = kind ~= Enum.UserInputType.Touch and not string.find(kind.Name, "^Gamepad") -- a gamepad has a dot, which is the same cursor of Roblox
+				if VRService.VREnabled or not mouse or (image ~= NEAR and UserInputService.MouseIcon ~= "") then -- the game has its own
 					letGo()
 					picture.Visible = false
 					return
@@ -110,7 +111,7 @@ function Arrow.New(): (on: boolean) -> ()
 				end
 				input.OverrideMouseIconBehavior = HIDE
 				Arrow.Hides = true
-				picture.Visible = (others == SHOW or UserInputService.MouseIconEnabled) and kind ~= Enum.UserInputType.Touch and not string.find(kind.Name, "^Gamepad")
+				picture.Visible = others == SHOW or UserInputService.MouseIconEnabled
 				local size = if image == own then OLD_HAND else SIZE
 				picture.Image, picture.Position, picture.Size = image, UDim2.fromOffset(at.X, at.Y), UDim2.fromOffset(size, size)
 			end

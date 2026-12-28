@@ -203,7 +203,8 @@ function Arrow.New(): (on: boolean) -> ()
 					others = now
 				end
 				local kind = UserInputService:GetLastInputType()
-				if VRService.VREnabled or (image ~= NEAR and UserInputService.MouseIcon ~= "") then -- the game has its own
+				local mouse = kind ~= Enum.UserInputType.Touch and not string.find(kind.Name, "^Gamepad") -- a gamepad has a dot, which is the same cursor of Roblox
+				if VRService.VREnabled or not mouse or (image ~= NEAR and UserInputService.MouseIcon ~= "") then -- the game has its own
 					letGo()
 					picture.Visible = false
 					return
@@ -213,7 +214,7 @@ function Arrow.New(): (on: boolean) -> ()
 				end
 				input.OverrideMouseIconBehavior = HIDE
 				Arrow.Hides = true
-				picture.Visible = (others == SHOW or UserInputService.MouseIconEnabled) and kind ~= Enum.UserInputType.Touch and not string.find(kind.Name, "^Gamepad")
+				picture.Visible = others == SHOW or UserInputService.MouseIconEnabled
 				local size = if image == own then OLD_HAND else SIZE
 				picture.Image, picture.Position, picture.Size = image, UDim2.fromOffset(at.X, at.Y), UDim2.fromOffset(size, size)
 			end
@@ -2180,7 +2181,8 @@ return Lower
 end)()
 
 local Cursor = (function()
--- Shows and frees the mouse while the menu is open, also in games that hide it or lock it to the middle.
+-- Shows and frees the mouse while the menu is open, also in games that hide it or lock it to the middle. With a gamepad
+-- it hides the cursor instead: that is a dot in the middle then.
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local VRService = game:GetService("VRService")
@@ -2190,14 +2192,6 @@ local Cursor = {}
 
 type Rule = { of: any?, property: string, blocks: (value: any) -> boolean, free: any }
 local RULES: { Rule } = {
-	{
-		-- Shows it whatever the game sets. Only executors may use this one.
-		property = "OverrideMouseIconBehavior",
-		blocks = function(value)
-			return value == Enum.OverrideMouseIconBehavior.None -- not ForceHide: Roblox does that for a gamepad
-		end,
-		free = Enum.OverrideMouseIconBehavior.ForceShow,
-	},
 	{
 		property = "MouseIconEnabled",
 		blocks = function(value)
@@ -2229,21 +2223,41 @@ local RULES: { Rule } = {
 	},
 }
 
-function Cursor.New(): (hold: boolean) -> ()
+local HIDE, SHOW, NONE = Enum.OverrideMouseIconBehavior.ForceHide, Enum.OverrideMouseIconBehavior.ForceShow, Enum.OverrideMouseIconBehavior.None
+
+-- shown: the game showed it before, whatever it says now. Some hide it on the press of a button that opens the menu
+function Cursor.New(): (hold: boolean, shown: boolean?) -> ()
 	local input = UserInputService :: any
 	local connections: { RBXScriptConnection } = {}
 	local games: { [string]: any } = {} -- what the game last set, to give back
+	local mine: any = nil -- what this has set OverrideMouseIconBehavior to
+	local wasShown = false
 
-	return function(hold)
+	-- Whatever the game sets. Only executors may use this one
+	local function override()
+		if Arrow.Hides then
+			return -- it draws its own, and gives this back for a gamepad
+		end
+		local pad = not VRService.VREnabled and string.find(UserInputService:GetLastInputType().Name, "^Gamepad") ~= nil
+		local now, want = input.OverrideMouseIconBehavior, if pad then HIDE else SHOW
+		if now ~= want and (now == NONE or (mine and (now == mine or now == SHOW))) then -- else Roblox hides it
+			input.OverrideMouseIconBehavior = want
+			mine = want
+		end
+	end
+	return function(hold, shown)
 		if hold == (#connections > 0) then
 			return
 		end
 		if hold then
+			wasShown = shown == true
 			local function free(rule: Rule)
 				local object = rule.of or input
 				local value = object[rule.property]
 				if rule.blocks(value) then
-					games[rule.property] = value
+					if not (wasShown and rule.property == "MouseIconEnabled") then
+						games[rule.property] = value
+					end
 					object[rule.property] = rule.free
 				end
 			end
@@ -2252,6 +2266,7 @@ function Cursor.New(): (hold: boolean) -> ()
 				for _, rule in RULES do
 					pcall(free, rule) -- fails for what this script may not use
 				end
+				pcall(override)
 			end
 			table.insert(connections, RunService.RenderStepped:Connect(freeAll))
 			table.insert(connections, UserInputService:GetPropertyChangedSignal("MouseBehavior"):Connect(freeAll))
@@ -2263,12 +2278,23 @@ function Cursor.New(): (hold: boolean) -> ()
 			table.clear(connections)
 			for _, rule in RULES do
 				local object, value = rule.of or input, games[rule.property]
-				local arrows = rule.property == "OverrideMouseIconBehavior" and Arrow.Hides -- it has to hear of this one
-				if value ~= nil and (arrows or object[rule.property] == rule.free) then -- else it was changed since
+				if value ~= nil and object[rule.property] == rule.free then -- else it was changed since
 					object[rule.property] = value
 				end
 			end
 			table.clear(games)
+			if wasShown then
+				input.MouseIconEnabled = true
+				RunService.RenderStepped:Once(function() -- the game may hear of the button that closes the menu after us, and hide it again
+					if #connections == 0 then
+						input.MouseIconEnabled = true
+					end
+				end)
+			end
+			if mine and (Arrow.Hides or input.OverrideMouseIconBehavior == mine) then -- the arrow has to hear of it, too
+				input.OverrideMouseIconBehavior = NONE
+			end
+			mine = nil
 		end
 	end
 end
@@ -3029,9 +3055,6 @@ function Hub.New(host: Host): Hub
 		Kit.Unbind("HubKeys")
 		Kit.Unbind("HubFreeze")
 		Kit.Select(nil)
-		pcall(function()
-			(UserInputService :: any).OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.None
-		end)
 		holdCursor(false)
 		local old = shield
 		Kit.Tween(old, 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = HIDDEN }).Completed:Once(function()
@@ -3188,14 +3211,7 @@ function Hub.New(host: Host): Hub
 				held.step(held.by)
 			end
 		end)
-		local function mouse()
-			pcall(function()
-				(UserInputService :: any).OverrideMouseIconBehavior = if gamepad(UserInputService:GetLastInputType()) then Enum.OverrideMouseIconBehavior.ForceHide else Enum.OverrideMouseIconBehavior.ForceShow
-			end)
-		end
-		mouse()
 		holdCursor(true)
-		on(UserInputService.LastInputTypeChanged, mouse)
 		host.changed(true)
 	end
 
@@ -7957,13 +7973,14 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		end
 		frame.Visible = open or grown > 0
 	end
-	local function setOpen(on: boolean)
+	local shownBefore = false -- the game's cursor, before the buttons of the shortcut
+	local function setOpen(on: boolean, byPad: boolean?)
 		if destroyed or on == open then
 			return
 		end
 		stepAside(false) -- also if Roblox never told of an answer
 		open = on
-		holdCursor(on)
+		holdCursor(on, byPad and shownBefore)
 		takeButtons(on)
 		if on then
 			board.Front("board")
@@ -8220,7 +8237,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		end
 		-- Games often use the gamepad's buttons themselves. A key that is processed is typed somewhere
 		if (gamepad or (key and not processed)) and isShortcut(input) and not ui.Recording() then
-			setOpen(not open)
+			setOpen(not open, gamepad)
 			if open and gamepad then
 				startPad()
 			end
@@ -8259,6 +8276,13 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
 		animate(seconds)
+		local pressing = false
+		for key in down do
+			pressing = pressing or string.find(saved.pad, key.Name, 1, true) ~= nil
+		end
+		if not open and not pressing then
+			shownBefore = UserInputService.MouseIconEnabled
+		end
 		if not open or aside then
 			return
 		end
@@ -8351,7 +8375,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.11.0"
+Menu.Version = "2.11.1"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?

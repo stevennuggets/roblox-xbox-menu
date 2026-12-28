@@ -754,9 +754,6 @@ function Hub.New(host: Host): Hub
 		Kit.Unbind("HubKeys")
 		Kit.Unbind("HubFreeze")
 		Kit.Select(nil)
-		pcall(function()
-			(UserInputService :: any).OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.None
-		end)
 		holdCursor(false)
 		local old = shield
 		Kit.Tween(old, 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = HIDDEN }).Completed:Once(function()
@@ -913,14 +910,7 @@ function Hub.New(host: Host): Hub
 				held.step(held.by)
 			end
 		end)
-		local function mouse()
-			pcall(function()
-				(UserInputService :: any).OverrideMouseIconBehavior = if gamepad(UserInputService:GetLastInputType()) then Enum.OverrideMouseIconBehavior.ForceHide else Enum.OverrideMouseIconBehavior.ForceShow
-			end)
-		end
-		mouse()
 		holdCursor(true)
-		on(UserInputService.LastInputTypeChanged, mouse)
 		host.changed(true)
 	end
 

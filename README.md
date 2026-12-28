@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.11.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.11.1/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -38,7 +38,7 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
 
   "Move Game UI Down (Experimental)" is for games with buttons or texts at the very top, which the top bar of "PC 2016" covers, or at the top right, where "Xbox 2019" has your health and your score. It moves them below that, within about half a second, and back when you turn it off. It is off at first, as it can only guess: something may then cover what the game has right below, windows that nearly fill the screen stay where they are, and so does what a game lines up in a list by itself. The game's own scripts can see that its buttons have moved.
 
-  "Old Mouse Cursor" on the same page brings back the light arrow, which gets black over buttons, and a hand over what one can click in the world. It works with every version, also with "Off". Games with a cursor of their own keep it, but over buttons it is the old arrow there too. Buttons on parts in the world get the light arrow. It is off at first and does nothing in VR.
+  "Old Mouse Cursor" on the same page brings back the light arrow, which gets black over buttons, and a hand over what one can click in the world. It works with every version, also with "Off". Games with a cursor of their own keep it, but over buttons it is the old arrow there too. Buttons on parts in the world get the light arrow. It is off at first, and does nothing in VR or with a gamepad, which keeps Roblox's dot.
 - "Autoload" in the settings runs the menu again in the next game, when you go there from a game it runs in: with "Play" or "Join", or when the game sends you to another place. There it stays closed until you press the shortcut. It needs an executor with `queue_on_teleport`. For the games you start from Roblox itself, put this into the executor's folder for scripts that run by themselves, often called `autoexec`:
 
   ```lua

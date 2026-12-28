@@ -317,13 +317,14 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		end
 		frame.Visible = open or grown > 0
 	end
-	local function setOpen(on: boolean)
+	local shownBefore = false -- the game's cursor, before the buttons of the shortcut
+	local function setOpen(on: boolean, byPad: boolean?)
 		if destroyed or on == open then
 			return
 		end
 		stepAside(false) -- also if Roblox never told of an answer
 		open = on
-		holdCursor(on)
+		holdCursor(on, byPad and shownBefore)
 		takeButtons(on)
 		if on then
 			board.Front("board")
@@ -580,7 +581,7 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 		end
 		-- Games often use the gamepad's buttons themselves. A key that is processed is typed somewhere
 		if (gamepad or (key and not processed)) and isShortcut(input) and not ui.Recording() then
-			setOpen(not open)
+			setOpen(not open, gamepad)
 			if open and gamepad then
 				startPad()
 			end
@@ -619,6 +620,13 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	local slideAt: number? = nil -- when a slider goes on
 	on(RunService.RenderStepped, function(seconds: number)
 		animate(seconds)
+		local pressing = false
+		for key in down do
+			pressing = pressing or string.find(saved.pad, key.Name, 1, true) ~= nil
+		end
+		if not open and not pressing then
+			shownBefore = UserInputService.MouseIconEnabled
+		end
 		if not open or aside then
 			return
 		end

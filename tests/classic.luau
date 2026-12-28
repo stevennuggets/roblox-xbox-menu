@@ -410,8 +410,12 @@ h.test(function()
 	is(drawn().Visible, false, "and closed it is hidden again")
 	input.MouseIconEnabled = true
 	rawset(input, "last", Input.Gamepad1)
-	is(drawn().Visible, false, "there is none with a gamepad")
+	is(`{drawn().Visible} {input.OverrideMouseIconBehavior.Name}`, "false None", "a gamepad has Roblox's own dot")
+	input.OverrideMouseIconBehavior = Hides.ForceHide
+	is(`{drawn().Visible} {input.OverrideMouseIconBehavior.Name}`, "false ForceHide", "unless Roblox hides that")
+	input.OverrideMouseIconBehavior = Hides.None
 	rawset(input, "last", Input.MouseMovement)
+	is(shows(), "true ArrowFarCursor ForceHide", "and the mouse the old arrow again")
 	click(page:find("Arrow"))
 	is(`{drawn()} {input.OverrideMouseIconBehavior.Name}`, "nil None", "off: Roblox's own is back")
 	-- turned on in the menu, which shows the cursor by force
@@ -427,6 +431,43 @@ h.test(function()
 	M.Close()
 	is(`{input.OverrideMouseIconBehavior.Name} {input.MouseIconEnabled}`, "None false", "all is as the game had it")
 	input.MouseIconEnabled = true
+	-- with a gamepad, the cursor is a dot in the middle: not in the menu, and there again after it
+	local function pad(...)
+		for _, code in { ... } do
+			rawset(input, "last", Input.Gamepad1)
+			input.InputBegan:Fire({ UserInputType = Input.Gamepad1, KeyCode = code, Position = V3.zero }, true)
+			input.MouseIconEnabled = false -- as Murder Mystery 2 does on L1
+			h.frame:Fire(0.016)
+		end
+		for _, code in { ... } do input.InputEnded:Fire({ UserInputType = Input.Gamepad1, KeyCode = code, Position = V3.zero }) end
+	end
+	local function dot() h.frame:Fire(0.016) return `{M.IsOpen()} {input.OverrideMouseIconBehavior.Name} {input.MouseIconEnabled}` end
+	for _, with in { "without", "with" } do
+		if with == "with" then click(page:find("Arrow")) end
+		rawset(input, "last", Input.Gamepad1)
+		input.MouseIconEnabled = true
+		h.frame:Fire(0.016)
+		pad(Key.ButtonL1, Key.ButtonR3)
+		is(dot(), "true ForceHide true", `no dot in the menu, {with} the old cursor`)
+		rawset(input, "last", Input.MouseMovement)
+		h.frame:Fire(0.016)
+		is(dot(), `true {if with == "with" then "ForceHide" else "ForceShow"} true`, "the mouse has a cursor in there")
+		if with == "with" then is(drawn().Visible, true, "the old one") end
+		rawset(input, "last", Input.Gamepad1)
+		h.frame:Fire(0.016)
+		is(dot(), "true ForceHide true", "and the gamepad none again")
+		pad(Key.ButtonL1, Key.ButtonR3)
+		is(dot(), "false None true", "closed with the shortcut, the dot is there again, though the game hides it after us")
+		input.MouseIconEnabled = false
+		is(dot(), "false None false", "from then on it is the game's")
+		input.MouseIconEnabled = true
+		h.frame:Fire(0.016)
+		pad(Key.ButtonL1, Key.ButtonR3)
+		M.Close()
+		is(dot(), "false None true", "closed, the dot is there again")
+	end
+	click(page:find("Arrow"))
+	rawset(input, "last", Input.MouseMovement)
 	M.Open()
 	-- today's options in the old settings
 	for key, value in { FramerateCap = 144, HapticStrength = 1, ReducedMotion = false, VoiceChatVolume = 1, VRComfortSetting = Enum.VRComfortSetting.Normal, VignetteEnabled = false, VREnabled = true, HasEverUsedVR = false } do choices[key] = value end
