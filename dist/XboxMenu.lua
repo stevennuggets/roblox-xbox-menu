@@ -4361,6 +4361,7 @@ Classic.Modes = { "Off", "PC 2016", "Xbox 2019" }
 local ORDER = 6 -- below the Xbox menu
 local TALL, COLUMN, NAME = 36, 75, 170 -- of the top bar
 local OFTEN = 0.25 -- seconds between two looks at the scores
+local WAKE = 2 -- seconds; Roblox's chat fades after 5, also while it is on
 local DARK = Color3.fromRGB(31, 31, 31)
 local MUTED, LOUD = "VoiceChat/MicLight/Muted@3x.png", "VoiceChat/MicLight/Unmuted0@3x.png"
 local HURT = "rbxassetid://34854607"
@@ -4453,17 +4454,21 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		end)
 		return ok and active == true
 	end
-	local function toggleChat()
+	local function setChat(on: boolean) -- on also lights it up again if it has faded
 		pcall(function()
-			StarterGui:SetCore("ChatActive", not chatting())
+			StarterGui:SetCore("ChatActive", on)
 		end)
+	end
+	local function toggleChat()
+		setChat(not chatting())
 		refresh()
 	end
 	-- With a gamepad, one types in here, on the keyboard of the Xbox menu's search. It is off the screen: the keyboard shows the text
 	local shared_: any = if getgenv then getgenv() else _G
-	local box = Kit.New("TextBox", body, { Name = "Say", Position = UDim2.fromOffset(-100, -100), Size = UDim2.fromOffset(10, 10), Text = "", PlaceholderText = "Say something to everybody here", ClearTextOnFocus = false, Selectable = false })
-	local hides = false -- the chat was there already: closed with nothing typed, the keyboard hides it
-	local keyboard = Keyboard.New({
+	local box = Kit.New("TextBox", body, { Name = "Say", Position = UDim2.fromOffset(-100, -100), Size = UDim2.fromOffset(10, 10), Text = "", PlaceholderText = "Say something to everybody here. Start hides the chat", ClearTextOnFocus = false, Selectable = false })
+	local wokenAt = 0
+	local keyboard: Keyboard.Keyboard
+	keyboard = Keyboard.New({
 		shared = shared_,
 		root = body,
 		menu = body, -- it has no other text box
@@ -4495,19 +4500,18 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		take = function(run)
 			Kit.Unbind("Type")
 			if run then
-				Kit.Bind("Type", 3, KEYS, function(_, input)
+				Kit.Bind("Type", 3, KEYS, function(began, input)
+					if began and input.KeyCode == Enum.KeyCode.ButtonStart then
+						keyboard.Close()
+						setChat(false)
+						return true
+					end
 					return run(input.KeyCode, input.UserInputState, input.Position)
 				end, true)
-			elseif hides and box.Text == "" then
-				toggleChat()
 			end
 		end,
 		play = function() end,
 	})
-	local function stopTyping()
-		hides = false
-		keyboard.Close()
-	end
 	-- The chat that everybody in the server sees, whatever tab is open
 	local function channel(): any
 		local ok, found = pcall(function(): any
@@ -4532,10 +4536,8 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 			toggleChat()
 			return
 		end
-		hides = chatting()
-		if not hides then
-			toggleChat()
-		end
+		setChat(true)
+		wokenAt = os.clock()
 		box.Text = ""
 		box:CaptureFocus() -- opens the keyboard
 	end
@@ -4750,7 +4752,10 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		if menu.IsOpen() then
 			hub.Close()
 			radial.Close()
-			stopTyping()
+			keyboard.Close()
+		elseif keyboard.Active() and os.clock() - wokenAt >= WAKE then
+			wokenAt = os.clock()
+			setChat(true)
 		end
 		local scores = core("PlayerList")
 		local board = Leaderboard.Read()
@@ -4876,7 +4881,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 	on(GuiService.MenuOpened, function()
 		hub.Close()
 		radial.Close()
-		stopTyping()
+		keyboard.Close()
 		listen(false)
 	end)
 	pcall(function() -- not in games with the old chat
@@ -4903,7 +4908,6 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		end
 		Kit.Unbind("Main")
 		listen(false)
-		hides = false
 		keyboard.Destroy()
 		radial.Destroy()
 		hub.Destroy()
@@ -7973,7 +7977,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.8.1"
+Menu.Version = "2.8.2"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?

@@ -404,18 +404,26 @@ h.test(function()
 	rawset(input, "last", Input.Gamepad1)
 	type_()
 	is(`{chatOn} {keys()}`, "true true", "the chat opens with the keyboard")
-	is(`{press("Type", Key.ButtonStart)} {keys()}`, `{SINK} true`, "Start doesn't open Roblox's menu meanwhile")
 	press("Type", Key.ButtonA) press("Type", Key.DPadRight) press("Type", Key.DPadRight, State.End) press("Type", Key.ButtonA)
 	press("Type", Key.ButtonR2)
 	is(`{table.concat(said, ",")} {keys()} {chatOn} {bound.OldUiType}`, "gh false true nil", "the right trigger sends it, once, and the chat stays")
 	type_() press("Type", Key.ButtonA) press("Type", Key.ButtonB)
 	is(`{#said} {keys()} {chatOn}`, "1 false true", "B sends nothing")
 	type_()
-	is(old:find("Keyboard"):find("Text").Text, "| Say something to everybody here", "and what was typed is gone")
+	is(string.sub(old:find("Keyboard"):find("Text").Text, 1, 15), "| Say something", "and what was typed is gone")
 	press("Type", Key.ButtonB)
-	is(`{#said} {chatOn}`, "1 false", "B with nothing typed hides the chat that was there")
-	type_() press("Type", Key.ButtonB)
-	is(chatOn, true, "but not one that wasn't")
+	is(chatOn, true, "it only closes the keyboard")
+	local lit = 0
+	local setCore = services.StarterGui.SetCore
+	services.StarterGui.SetCore = function(self, name, value) if name == "ChatActive" and value then lit += 1 end setCore(self, name, value) end
+	type_()
+	is(lit, 1, "a chat that is on but has faded is lit up again")
+	task.wait(2.1)
+	look()
+	is(lit, 2, "and stays so while one types")
+	is(`{press("Type", Key.ButtonStart)} {keys()} {chatOn}`, `{SINK} false false`, "Start hides it, and isn't for Roblox")
+	services.StarterGui.SetCore = setCore
+	chatOn = true
 	h.vr.VREnabled = true
 	type_()
 	is(`{chatOn} {keys()}`, "false false", "in VR it is only shown and hidden")
