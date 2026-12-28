@@ -5,12 +5,14 @@ local process = require("@lune/process")
 -- Looked up in the fonts of a Roblox install: the first line is in BuilderSans, the second in TwemojiMozilla.
 -- Before adding one here, check that it is in one of these too.
 local KNOWN = "·×–…°▲▼▷▽◀▶◊■"
-	.. "⚠✅❌👤📊📌📜🔊🛠🧩🎛🎨📝🔔🔲🏠⭐⌨😀😁😂🤣😅😊😍😘😎🤔😐🙄😏😴😢😭😡😱🤯🥳🤩😇🤗🤫😬🥺💀👻🤖👽💩👍👎👌👏🙏💪👋👀🔥✨🎉💯❤💔🎮"
+	.. "⚠✅❌👤📊📌📜🔊🛠🧩🎛🎨📝🔔🔲🏠⭐⌨😀😁😂🤣😅😊😍😘😎🤔😐🙄😏😴😢😭😡😱🤯🥳🤩😇🤗🤫😬🥺💀👻🤖👽💩👍👎👌👏🙏💪👋👀🔥✨🎉💯❤💔🎮🕒🐻🍕🚗🎈💡🏁"
 
 local known = {}
 for _, code in utf8.codes(KNOWN) do known[code] = true end
 local files = { "example.lua" }
-for _, name in fs.readDir("src") do table.insert(files, `src/{name}`) end
+for _, name in fs.readDir("src") do
+	if name ~= "Emoji.luau" then table.insert(files, `src/{name}`) end -- made from that font
+end
 local bad = 0
 for _, file in files do
 	for _, code in utf8.codes(fs.readFile(file)) do

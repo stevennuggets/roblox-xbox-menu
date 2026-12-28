@@ -23,6 +23,7 @@ export type Saved = {
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
 	board: { number }?, -- in VR, see Board.luau
 	keys: { number }?, -- its keyboard
+	emoji: { string }, -- the ones typed last on the keyboards, the newest first
 	visited: { Visited }, -- the games this ran in, the last one first
 }
 
@@ -67,7 +68,14 @@ function Files.Load(): Saved
 			table.insert(visited, { universe = one.universe, place = one.place, name = one.name })
 		end
 	end
+	local emoji: { string } = {}
+	for _, one in if type(found.emoji) == "table" then found.emoji else {} do
+		if type(one) == "string" and utf8.len(one) then
+			table.insert(emoji, one)
+		end
+	end
 	return {
+		emoji = emoji,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
 		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, visited = visited,

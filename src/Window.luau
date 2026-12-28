@@ -525,6 +525,8 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	ui.Content.Parent = frame
 	keyboard = Keyboard.New({
 		shared = shared_,
+		recent = saved.emoji,
+		save = save,
 		root = root,
 		menu = frame,
 		board = board,

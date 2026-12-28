@@ -7,6 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 local VRService = game:GetService("VRService")
 
 local Board = require("./Board")
+local Emoji = require("./Emoji")
 local Pad = require("./Pad")
 
 local Keyboard = {}
@@ -14,6 +15,8 @@ local Keyboard = {}
 export type TypeKey = (button: Enum.KeyCode, state: Enum.UserInputState, position: Vector3) -> boolean
 export type Context = {
 	shared: any, -- one table for every script on this client
+	recent: { string }, -- emoji, the last one first
+	save: () -> (), -- after a change of that
 	root: Frame, -- of the screen
 	menu: GuiObject, -- it is for the text boxes in there
 	board: Board.Board,
@@ -37,15 +40,18 @@ local BACK, KEY, PLAIN, HOT, LIT = Color3.fromRGB(26, 57, 76), Color3.fromRGB(39
 local WHITE, MUTED, DARK = Color3.new(1, 1, 1), Color3.fromRGB(184, 184, 184), Color3.fromRGB(25, 25, 25)
 
 -- width: in keys. upper: with Shift. does: what a key without a character is for. button: does it too, on a gamepad
-type Spec = { width: number, text: string, upper: string?, does: string?, button: string? }
+-- emoji: what it is instead while there are emoji. group: of emoji, that it goes to
+type Spec = { width: number, text: string, upper: string?, does: string?, button: string?, emoji: Spec?, group: number? }
 type Key = {
-	spec: Spec,
+	plain: Spec, -- without emoji
+	spec: Spec, -- now
 	button: TextButton,
 	small: TextLabel,
 	hint: TextLabel,
+	ring: UIStroke, -- marks a tab for the gamepad, as its color marks the open one
 	row: number,
 	middle: number,
-	emoji: string?,
+	place: number?, -- which one it is of the keys with an emoji
 	hot: boolean,
 }
 -- 15 wide
@@ -73,10 +79,12 @@ local ROWS: { { Spec } } = {
 		{ width = 1.75, text = "⌨▼", does = "Hide" },
 	},
 }
--- One for each key with a character
-local EMOJI: { string } = {}
-for _, code in utf8.codes("😀😁😂🤣😅😊😍😘😎🤔😐🙄😏😴😢😭😡😱🤯🥳🤩😇🤗🤫😬🥺💀👻🤖👽💩👍👎👌👏🙏💪👋👀🔥✨🎉💯❤💔⭐🎮") do
-	table.insert(EMOJI, utf8.char(code))
+-- While there are emoji, the row above the space bar has a tab for each group, and first one for those typed last
+ROWS[3][1].emoji = { width = 1.75, text = "Caps", does = "Caps" }
+ROWS[4][1].emoji = { width = 2.25, text = "◀ Page", does = "Before", button = "ButtonL3" }
+ROWS[4][12].emoji = { width = 2.75, text = "Page ▶", does = "After", button = "ButtonL2" }
+for index, picture in { "🕒", "😀", "👋", "🐻", "🍕", "🚗", "🎈", "💡", "❤", "🏁" } do
+	ROWS[4][index + 1].emoji = { width = 1, text = picture, does = "Group", group = index - 1 }
 end
 
 function Keyboard.New(context: Context): Keyboard
@@ -86,6 +94,9 @@ function Keyboard.New(context: Context): Keyboard
 	local first, openedAt = "", 0
 	local text, caret = "", 0 -- the cursor is after that many bytes
 	local shift, held, caps, emoji = false, false, false, false -- shift: for one character; held: with the trigger
+	local places = 0 -- how many keys have an emoji
+	local pages: { { group: number, list: { string } } } = { { group = 0, list = {} } } -- group 0: those typed last
+	local page = 2
 	local whole: TextButton? = nil -- made the first time
 	local line: TextLabel
 	local mover: TextButton
@@ -101,8 +112,8 @@ function Keyboard.New(context: Context): Keyboard
 	-- --- looks ---
 	local function characterOf(key: Key): string
 		local spec, up = key.spec, shift or held
-		if emoji and key.emoji then
-			return key.emoji
+		if emoji and key.place then
+			return pages[page].list[key.place] or "" -- not every page is full
 		elseif spec.upper and (if string.find(spec.text, "%a") then up ~= caps else up) then
 			return spec.upper
 		end
@@ -112,13 +123,22 @@ function Keyboard.New(context: Context): Keyboard
 		for _, key in all do
 			local does = key.spec.does
 			local lit = (does == "Shift" and (shift or held)) or (does == "Caps" and caps) or (does == "Emoji" and emoji)
+			local open = key.spec.group == pages[page].group -- a tab
 			local on = key == focus and not VRService.VREnabled -- there, it is what the laser is on
 			if not does then
 				key.button.Text = characterOf(key)
 			end
-			key.button.BackgroundColor3 = if on then LIT elseif key.hot then HOT elseif does then PLAIN else KEY
-			key.button.TextColor3 = if on then DARK elseif lit then LIT else WHITE
+			local full = open or (on and not key.spec.group)
+			key.button.BackgroundColor3 = if full then LIT elseif key.hot then HOT elseif does then PLAIN else KEY
+			key.button.TextColor3 = if full then DARK elseif lit then LIT else WHITE
+			key.ring.Enabled = on and key.spec.group ~= nil
 			key.small.Visible = not emoji
+		end
+	end
+	local function paintHints()
+		for _, key in all do
+			local name = key.spec.button
+			key.hint.Text = if name and not (board.Floats() and string.find(name, "2$")) then string.sub(name, 7) else "" -- those click there
 		end
 	end
 	local function paintText()
@@ -148,11 +168,24 @@ function Keyboard.New(context: Context): Keyboard
 	local function insert(what: string)
 		write(string.sub(text, 1, caret) .. what .. string.sub(text, caret + 1), caret + #what)
 	end
+	-- By what one sees as one: a flag is several characters
 	local function before(): number
-		return if caret == 0 then 0 else (utf8.offset(text, -1, caret + 1) :: number) - 1
+		local from = 0
+		for start in utf8.graphemes(text) do
+			if start > caret then
+				break
+			end
+			from = start - 1
+		end
+		return from
 	end
 	local function after(): number
-		return if caret >= #text then #text else (utf8.offset(text, 2, caret + 1) :: number) - 1
+		for _, last in utf8.graphemes(text) do
+			if last > caret then
+				return last
+			end
+		end
+		return #text
 	end
 
 	-- enter: as the Enter key. done: the box already has its text
@@ -190,12 +223,53 @@ function Keyboard.New(context: Context): Keyboard
 	end
 
 	-- --- keys ---
+	local function turnTo(to: number)
+		page = (to - 1) % #pages + 1
+		pages[1].list = table.clone(context.recent) -- only now, so that they don't move while one types them
+	end
+	local function showEmoji(on: boolean)
+		emoji = on
+		for _, key in all do
+			local other = key.plain.emoji
+			if other then
+				key.spec = if on then other else key.plain
+				key.button.Text = key.spec.text
+			end
+		end
+		turnTo(page)
+		paintHints()
+	end
+	local function typedEmoji(what: string)
+		local recent = context.recent
+		local at = table.find(recent, what)
+		if at then
+			table.remove(recent, at)
+		end
+		table.insert(recent, 1, what)
+		recent[places + 1] = nil
+		context.save()
+	end
 	local function press(key: Key)
 		local does = key.spec.does
 		context.play("Click")
 		if not does then
-			insert(characterOf(key))
+			local what = characterOf(key)
+			insert(what)
 			shift = false
+			if emoji and what ~= "" then
+				typedEmoji(what)
+			end
+		elseif does == "Before" then
+			turnTo(page - 1)
+		elseif does == "After" then
+			turnTo(page + 1)
+		elseif does == "Group" then
+			for index, one in pages do
+				if one.group == key.spec.group then
+					turnTo(index)
+					break
+				end
+			end
 		elseif does == "Back" then
 			local from = before()
 			write(string.sub(text, 1, from) .. string.sub(text, caret + 1), from)
@@ -212,7 +286,8 @@ function Keyboard.New(context: Context): Keyboard
 		elseif does == "Caps" then
 			caps = not caps
 		elseif does == "Emoji" then
-			emoji = not emoji
+			showEmoji(not emoji)
+			shift, held, again = false, false, nil -- the left trigger does something else now
 		elseif does == "Paste" then
 			if getclipboard then
 				local ok, copied = pcall(getclipboard)
@@ -234,7 +309,7 @@ function Keyboard.New(context: Context): Keyboard
 	end
 	local function pressDown(key: Key)
 		local does = key.spec.does
-		if does == "Back" or does == "Left" or does == "Right" then
+		if does == "Back" or does == "Left" or does == "Right" or does == "Before" or does == "After" then
 			hold(function()
 				press(key)
 			end)
@@ -326,7 +401,7 @@ function Keyboard.New(context: Context): Keyboard
 			elseif ended and way == toward then
 				head(nil)
 			end
-		elseif name == "ButtonL2" then
+		elseif name == "ButtonL2" and not emoji then
 			if begin or ended then
 				held = begin
 				paint()
@@ -369,7 +444,6 @@ function Keyboard.New(context: Context): Keyboard
 		most.MaxSize, most.Parent = Vector2.new(WIDE, math.huge), made
 		line = label(made, "Text", 24, UDim2.fromOffset(14, 0), UDim2.new(1, -28, 0, LINE))
 		line.ClipsDescendants = true
-		local characters = 0
 		for index, specs in ROWS do
 			local keys: { Key }, x = {}, 0
 			for _, spec in specs do
@@ -381,18 +455,24 @@ function Keyboard.New(context: Context): Keyboard
 				new.Position = UDim2.new(from, 4 + GAP / 2 - from * 8, down, LINE + GAP / 2 - down * (LINE + 4))
 				new.Size = UDim2.new(part, -GAP - part * 8, 1 / 5, -GAP - (LINE + 4) / 5)
 				round(new, 4)
-				if not spec.does then
-					characters += 1
+				local typesEmoji = not spec.does and not spec.emoji
+				if typesEmoji then
+					places += 1
 				end
+				local ring = Instance.new("UIStroke")
+				ring.Color, ring.Thickness, ring.ApplyStrokeMode, ring.Enabled = WHITE, 2, Enum.ApplyStrokeMode.Border, false
+				ring.Parent = new
 				local letter = string.find(spec.text, "^%a$") ~= nil
 				local key: Key = {
+					plain = spec,
 					spec = spec,
 					button = new,
 					small = label(new, "Small", 16, UDim2.fromOffset(6, 2), UDim2.fromOffset(16, 16)),
 					hint = label(new, "Hint", 16, UDim2.new(0, 4, 0.5, -10), UDim2.fromOffset(24, 20)),
+					ring = ring,
 					row = index,
 					middle = x + spec.width / 2,
-					emoji = if spec.does then nil else EMOJI[characters],
+					place = if typesEmoji then places else nil,
 					hot = false,
 				}
 				key.small.Text = if letter then "" else spec.upper or ""
@@ -416,6 +496,12 @@ function Keyboard.New(context: Context): Keyboard
 			end
 			table.insert(rows, keys)
 		end
+		for group, start in Emoji.Starts do
+			local last = (Emoji.Starts[group + 1] or #Emoji.All + 1) - 1
+			for from = start, last, places do
+				table.insert(pages, { group = group, list = table.move(Emoji.All, from, math.min(from + places - 1, last), 1, {}) })
+			end
+		end
 		mover = context.mover(made, "keys")
 		mover.Position, mover.ZIndex = UDim2.new(0.5, 0, 0.5, HIGH / 2), 51
 		whole = made
@@ -428,7 +514,7 @@ function Keyboard.New(context: Context): Keyboard
 		end
 		context.shared.DrawerUITyping = "XboxMenu"
 		target, openedAt = box, os.clock()
-		shift, held, caps, emoji = false, false, false, false
+		shift, held, caps = false, false, false
 		pressed, pulled = false, false
 		text = box.Text
 		first, caret = text, #text
@@ -441,10 +527,7 @@ function Keyboard.New(context: Context): Keyboard
 		made.Position = if own then UDim2.fromScale(0.5, 0.5) else UDim2.new(0.5, 0, 1, -16)
 		mover.Parent, mover.Visible = made.Parent, own ~= nil
 		board.Front("keys")
-		for _, key in all do
-			local name = key.spec.button
-			key.hint.Text = if name and not (own and string.find(name, "2$")) then string.sub(name, 7) else "" -- those click there
-		end
+		showEmoji(false)
 		paint()
 		paintText()
 		made.Visible = true

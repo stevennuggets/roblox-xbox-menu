@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.8.2/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.9.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -46,7 +46,7 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
   loadstring(code)().Start(true)
   ```
 - In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
-- With a gamepad or in VR, a keyboard opens to search. On a gamepad, X is Backspace, Y space, the left trigger Shift, the right one Enter, LB and RB move the cursor, and B closes it. In VR, point at a key and pull the trigger or press A. The bar below the keyboard moves it. "Paste" needs an executor with `getclipboard`: in others, that key is called Clear and empties the text.
+- With a gamepad or in VR, a keyboard opens to search. On a gamepad, X is Backspace, Y space, the left trigger Shift, the right one Enter, LB and RB move the cursor, and B closes it. In VR, point at a key and pull the trigger or press A. The bar below the keyboard moves it. "Paste" needs an executor with `getclipboard`: in others, that key is called Clear and empties the text. 😀 shows emoji: all that Roblox can draw, without skin tones. The row above the space bar has a tab for each group there, such as animals or flags, and 🕒 for the ones typed last. The keys at its ends turn the page (left stick press, left trigger).
 - "Play" and "Join" leave the game for another one. Some games don't allow that. Then the link to the game (or to the server of your friend) is copied, and the old error screen says why.
 - Roblox asks before the avatar is saved. Most games show the new one after a respawn or a rejoin.
 - "Recently Played" lists the games in which this ran. As in the old menu, that and "Favorites" show from three games on.
@@ -68,7 +68,7 @@ They belong to Roblox and aren't in here. Without them there are simple pictures
 
 With these files, "Settings" at the bottom of Home also sets how loud the music and the sounds are. The music fades in and out as the menu opens and closes. The worlds stand still with "Reduce Motion" in Roblox's own settings.
 
-`saved.json` in the same folder is what the menu remembers: these settings, the shortcut, where its board is in VR, and "Recently Played".
+`saved.json` in the same folder is what the menu remembers: these settings, the shortcut, where its board is in VR, the emoji typed last, and "Recently Played".
 
 ## Source
 
@@ -81,6 +81,7 @@ With these files, "Settings" at the bottom of Home also sets how loud the music 
 | `Board.luau` | the boards in VR |
 | `Pad.luau` | what the gamepad is on |
 | `Keyboard.luau` | the keyboard on the screen |
+| `Emoji.luau` | the emoji on it |
 | `Cursor.luau` | shows the mouse in games that hide it |
 | `Console.luau` | the pages |
 | `Avatar.luau` | what the avatar wears, for the editor |

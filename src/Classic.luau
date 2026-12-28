@@ -37,7 +37,7 @@ local KEYS: { EnumItem } = {
 	Enum.KeyCode.DPadUp, Enum.KeyCode.DPadDown, Enum.KeyCode.DPadLeft, Enum.KeyCode.DPadRight,
 }
 
-export type Wishes = { health: boolean, today: boolean, gamepad: number? } -- see Files.Saved. They can change at any time
+export type Wishes = { health: boolean, today: boolean, gamepad: number?, emoji: { string } } -- see Files.Saved. They can change at any time
 export type Menu = { IsOpen: () -> boolean, Close: () -> () } -- the Xbox menu
 
 -- If this executor lets us have Escape and Tab
@@ -132,6 +132,8 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 	local keyboard: Keyboard.Keyboard
 	keyboard = Keyboard.New({
 		shared = shared_,
+		recent = wishes.emoji,
+		save = save,
 		root = body,
 		menu = body, -- it has no other text box
 		board = { -- never in VR, see typeChat

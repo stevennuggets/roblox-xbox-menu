@@ -177,6 +177,46 @@ h.test(function()
 	is(line(), "gh| ", "Shift, space, to the left and Backspace")
 	tap(Key.ButtonR2)
 	is(`{shows()} {words[#words]}`, "false gh", "the right trigger is Enter: it searches")
+
+	-- --- emoji ---
+	tap(Key.ButtonB)
+	search()
+	local CLICKED = mouse(0, 0)
+	local function key(name) return keys():find(name) end
+	local function hit(name) key(name).InputBegan:Fire(CLICKED) input.InputEnded:Fire(CLICKED) end
+	local LIT = env.Color3.fromRGB(50, 181, 255)
+	local function open() -- the tabs that are filled
+		local found = {}
+		for letter in string.gmatch("zxcvbnm,./", ".") do if key(letter).BackgroundColor3 == LIT then table.insert(found, letter) end end
+		return table.concat(found, " ")
+	end
+	hit("Emoji") hit("`")
+	is(`{line()} {open()}`, "😀| x", "emoji, and the tab of their group is lit")
+	hit("Back") hit("/")
+	is(`{key("`").Text} {open()} {line()}`, "🏁 / | Search for a game", "a tab goes to its group, and types nothing")
+	hit("c")
+	is(`{key("`").Text} {open()}`, "👋 c", "another one")
+	tap(Key.ButtonL3)
+	is(`{key("`").Text ~= "😀"} {open()}`, "true x", "a page back is the last one of the group before")
+	tap(Key.ButtonL2)
+	is(`{key("`").Text} {open()}`, "👋 c", "and a page on")
+	hit("`") hit("z")
+	is(`{key("`").Text} {key("1").Text} {key("2").Text}{open()}`, "👋 😀 z", "the ones typed last, the newest first")
+	hit("1")
+	is(key("1").Text, "😀", "they stay in place while one types")
+	is(table.concat(saved().emoji, " "), "😀 👋", "each once, and they are remembered")
+	hit("Shift")
+	is(`{open()} "{key("'").Text}"`, '/ ""', "before the first page is the last, which isn't full")
+	local was = line()
+	hit("'")
+	is(line(), was, "a key without one writes nothing")
+	tap(Key.DPadDown)
+	local rings = 0
+	for letter in string.gmatch("zxcvbnm,./", ".") do if key(letter):FindFirstChildOfClass("UIStroke").Enabled then rings += 1 end end
+	is(`{rings} {open()}`, "1 /", "the gamepad's place on a tab has a ring")
+	hit("Emoji")
+	is(`{key("Shift").Text} {key("z").Text} {key("Shift"):find("Hint").Text}`, "Shift z L2", "letters again")
+	tap(Key.ButtonB)
 	tap(Key.ButtonB)
 	search()
 	tap(Key.ButtonB)
