@@ -23,6 +23,7 @@ type Saved = {
 	today: boolean, -- its settings have the options of Roblox's menu of today, too
 	lower: boolean, -- what the game has behind its top bar or corner moves down
 	arrow: boolean, -- the old mouse cursor
+	light: boolean, -- lighting from before 2019
 	loading: string, -- the loading screen: one of Loading.Modes
 	helper: string, -- one of Files.HelperModes
 	gamepad: number?, -- its "Gamepad Sensitivity"
@@ -85,7 +86,7 @@ function Files.Load(): Saved
 		emoji = emoji,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, loading = if type(found.loading) == "string" then found.loading else "Off", helper = if found.helper == false then "Never" elseif table.find(Files.HelperModes, found.helper) then found.helper else "If Refused", visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, light = found.light == true, loading = if type(found.loading) == "string" then found.loading else "Off", helper = if found.helper == false then "Never" elseif table.find(Files.HelperModes, found.helper) then found.helper else "If Refused", visited = visited,
 		gamepad = if type(found.gamepad) == "number" then math.clamp(found.gamepad, 0.2, 4) else nil, -- what Roblox's own menu allows
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
@@ -298,6 +299,77 @@ function Arrow.New(): (on: boolean) -> ()
 end
 
 return Arrow
+end)()
+
+local Light = (function()
+-- Lighting from before 2019. As Roblox itself changed the games that still had it, when it took that out: voxel light, and the Retro colors.
+local Lighting: any = game:GetService("Lighting")
+
+local Light = {}
+
+local OLD: { [string]: any } = { LightingStyle = Enum.LightingStyle.Soft, PrioritizeLightingQuality = false } -- together, these are voxel light
+
+-- Returns what turns it on and off
+function Light.New(): (on: boolean) -> ()
+	local theirs: { [string]: any } = {} -- what the game wants
+	local connections: { RBXScriptConnection } = {}
+	local colors: Instance? = nil
+
+	local function color()
+		local before = colors
+		local new: any = Instance.new("ColorGradingEffect")
+		new.Name, new.TonemapperPreset = "XboxMenu", Enum.TonemapperPreset.Retro
+		colors = new
+		new.Parent = Lighting
+		if before then
+			before:Destroy()
+		end
+	end
+	return function(on: boolean)
+		if on == (colors ~= nil) then
+			return
+		elseif on then
+			for key, old in OLD do
+				local function hold()
+					local now = Lighting[key]
+					if now ~= old then
+						theirs[key] = now
+						Lighting[key] = old
+					end
+				end
+				hold()
+				table.insert(connections, (Lighting:GetPropertyChangedSignal(key):Connect(hold)))
+			end
+			color()
+			table.insert(connections, (Lighting.ChildAdded:Connect(function(child: Instance)
+				if child ~= colors and child.Name ~= "XboxMenu" and child:IsA("ColorGradingEffect") then
+					color() -- only the last one counts
+				end
+			end)))
+			table.insert(connections, (Lighting.ChildRemoved:Connect(function(child: Instance)
+				if child == colors then -- some games empty Lighting for a new map
+					color()
+				end
+			end)))
+			return
+		end
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		table.clear(connections)
+		local last = colors
+		colors = nil
+		if last then
+			last:Destroy()
+		end
+		for key, value in theirs do
+			Lighting[key] = value
+		end
+		table.clear(theirs)
+	end
+end
+
+return Light
 end)()
 
 local Kit = (function()
@@ -5689,6 +5761,8 @@ type Context = App & {
 	setHelper: (mode: string) -> (),
 	loading: () -> string, -- one of Loading.Modes
 	setLoading: (mode: string) -> (),
+	light: () -> boolean, -- lighting from before 2019
+	setLight: (on: boolean) -> (),
 	arrow: () -> boolean, -- the old mouse cursor
 	setArrow: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
@@ -7861,6 +7935,7 @@ function Console.New(context: Context): Console
 				openClassic(write)
 			end)
 		end
+		switch("Legacy Lighting", "The light and colors of games from before 2019", context.light, context.setLight)
 		choice("Loading Screen", function()
 			local now = context.loading()
 			return now, if now == "Off" then "Today's, when you join a game" else "The old one, when you join a game"
@@ -8795,7 +8870,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.14.1"
+Menu.Version = "2.15.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -8854,6 +8929,7 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 	end)
 	local showArrow = Arrow.New()
+	local oldLight = Light.New()
 	local window: Window.Window
 	local stopClassic: (() -> ())? = nil
 	local function showClassic()
@@ -8955,6 +9031,14 @@ function Menu.Start(quietly: boolean?): Window.Window
 			save()
 			showArrow(on)
 		end
+		context.light = function()
+			return saved.light
+		end
+		context.setLight = function(on: boolean)
+			saved.light = on
+			save()
+			oldLight(on)
+		end
 		context.shortcut = function()
 			return saved.key, saved.pad
 		end
@@ -8974,12 +9058,14 @@ function Menu.Start(quietly: boolean?): Window.Window
 				stop()
 			end
 			showArrow(false)
+			oldLight(false)
 			destroy()
 		end
 		return ui
 	end)
 	showClassic()
 	showArrow(saved.arrow)
+	oldLight(saved.light)
 	if not quietly or (saved.key == "None" and saved.pad == "None") then
 		window.Open()
 	end

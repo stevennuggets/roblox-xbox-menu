@@ -8,12 +8,13 @@ local Classic = require("./Classic")
 local Console = require("./Console")
 local Files = require("./Files")
 local Games = require("./Games")
+local Light = require("./Light")
 local Loading = require("./Loading")
 local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.14.1"
+Menu.Version = "2.15.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -72,6 +73,7 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 	end)
 	local showArrow = Arrow.New()
+	local oldLight = Light.New()
 	local window: Window.Window
 	local stopClassic: (() -> ())? = nil
 	local function showClassic()
@@ -173,6 +175,14 @@ function Menu.Start(quietly: boolean?): Window.Window
 			save()
 			showArrow(on)
 		end
+		context.light = function()
+			return saved.light
+		end
+		context.setLight = function(on: boolean)
+			saved.light = on
+			save()
+			oldLight(on)
+		end
 		context.shortcut = function()
 			return saved.key, saved.pad
 		end
@@ -192,12 +202,14 @@ function Menu.Start(quietly: boolean?): Window.Window
 				stop()
 			end
 			showArrow(false)
+			oldLight(false)
 			destroy()
 		end
 		return ui
 	end)
 	showClassic()
 	showArrow(saved.arrow)
+	oldLight(saved.light)
 	if not quietly or (saved.key == "None" and saved.pad == "None") then
 		window.Open()
 	end

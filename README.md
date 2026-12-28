@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.14.1/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.15.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -24,6 +24,7 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
 - To choose another shortcut, press "Settings" at the bottom of Home, then "Shortcut", then a key, or at least two gamepad buttons together. Backspace turns it off. Then run the line again to open the menu.
 - "Background" in the settings is what is behind the pages. Press it for the next one: "Blurred" (the moving worlds as on the Xbox), "Sharp" (the same worlds in 3D, slower), "Picture" (stands still) or "Game" (the game you are in, darker). The first two need the files below.
 - "Mute game" in the settings makes the game quiet while the menu is open, so that you only hear the menu. The game fades back in when you close it. Roblox's own menu and, in some games, voice chat can still be heard.
+- "Legacy Lighting" in the settings makes the game look as before 2019: flat light, soft shadows and paler colors. Only you see it, and it is off at first. Roblox took the real one out in 2024. This is what it gave the games that still had it, but lamps can be brighter than they were.
 - "Old Roblox UI" in the settings brings back what Roblox had inside its games, instead of today's top bar and leaderboard. It stays there while the menu is closed. Press it to choose one:
   - "PC 2016": the top bar with the hamburger, the chat, the backpack, your health and your scores, the leaderboard at the right, and the old settings.
   - "Xbox 2019": the same for a TV. Everything is larger, your health is in the corner, there is no bar, and the leaderboard opens in the middle.
@@ -92,6 +93,7 @@ With these files, "Settings" at the bottom of Home also sets how loud the music 
 | `Keyboard.luau` | the keyboard on the screen |
 | `Emoji.luau` | the emoji on it |
 | `Arrow.luau` | the old mouse cursor |
+| `Light.luau` | lighting from before 2019 |
 | `Cursor.luau` | shows the mouse in games that hide it |
 | `Console.luau` | the pages |
 | `Avatar.luau` | what the avatar wears, for the editor |

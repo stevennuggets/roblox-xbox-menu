@@ -58,6 +58,8 @@ export type Context = App & {
 	setHelper: (mode: string) -> (),
 	loading: () -> string, -- one of Loading.Modes
 	setLoading: (mode: string) -> (),
+	light: () -> boolean, -- lighting from before 2019
+	setLight: (on: boolean) -> (),
 	arrow: () -> boolean, -- the old mouse cursor
 	setArrow: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
@@ -2230,6 +2232,7 @@ function Console.New(context: Context): Console
 				openClassic(write)
 			end)
 		end
+		switch("Legacy Lighting", "The light and colors of games from before 2019", context.light, context.setLight)
 		choice("Loading Screen", function()
 			local now = context.loading()
 			return now, if now == "Off" then "Today's, when you join a game" else "The old one, when you join a game"

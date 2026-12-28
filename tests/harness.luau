@@ -29,7 +29,7 @@ local function signal()
 	}
 end
 
-local EVENTS = { "Activated", "MouseEnter", "MouseLeave", "SelectionGained", "SelectionLost", "InputBegan", "Focused", "FocusLost", "Destroying", "DescendantAdded", "DescendantRemoving" }
+local EVENTS = { "Activated", "MouseEnter", "MouseLeave", "SelectionGained", "SelectionLost", "InputBegan", "Focused", "FocusLost", "Destroying", "DescendantAdded", "DescendantRemoving", "ChildAdded", "ChildRemoved" }
 local methods = {}
 local played = {} -- sounds: name, id, volume
 local loudness = {} -- by SoundId: the sounds that load
@@ -154,9 +154,10 @@ local function newInstance(class)
 				if state.parent then
 					local siblings = states[state.parent].children
 					table.remove(siblings, table.find(siblings, state.proxy))
+					states[state.parent].events.ChildRemoved:Fire(state.proxy)
 				end
 				state.parent = value
-				if value then table.insert(states[value].children, state.proxy) end
+				if value then table.insert(states[value].children, state.proxy) states[value].events.ChildAdded:Fire(state.proxy) end
 				return
 			end
 			if key == "Adornee" or key == "CurrentCamera" or key == "SoundGroup" or key == "SourceInstance" or key == "TargetInstance" or key == "SelectionImageObject" or string.sub(key, 1, 13) == "NextSelection" then
@@ -230,7 +231,7 @@ local services = {
 	GuiService = gui,
 	TextChatService = { FindFirstChildOfClass = function(_, class) return if class == "ChatInputBarConfiguration" then chat else nil end, FindFirstChild = function() return nil end },
 	UserInputService = input,
-	Lighting = {},
+	Lighting = newInstance("Lighting"),
 	Players = { LocalPlayer = { OnTeleport = signal(), GetNetworkPing = function() return 0.0504 end }, GetPlayers = function() return { 1, 2 } end },
 	HttpService = {
 		JSONEncode = function(_, value) return serde.encode("json", value) end,

@@ -80,6 +80,35 @@ h.test(function()
 	local function box(name) for _, object in frame:find("Row"):GetDescendants() do if object.Name == name and object.ClassName == "TextButton" then return object end end return nil end
 	click(box("Autoload"))
 	is(box("Autoload").Parent:find("State").Text, "On", "a box in the settings")
+	-- lighting from before 2019
+	local Lighting, Style, Tone = h.services.Lighting, Enum.LightingStyle, Enum.TonemapperPreset
+	Lighting.LightingStyle, Lighting.PrioritizeLightingQuality = Style.Realistic, true
+	local theirs = env.Instance.new("ColorGradingEffect") theirs.Parent = Lighting
+	local function light()
+		task.wait(0.02)
+		local all = Lighting:GetChildren()
+		return `{Lighting.LightingStyle.Name} {Lighting.PrioritizeLightingQuality} {#all} {if #all > 0 then all[#all].TonemapperPreset.Name else "-"}`
+	end
+	is(light(), "Realistic true 1 Default", "off at first: the game's stays")
+	click(box("Legacy Lighting"))
+	is(light(), "Soft false 2 Retro", "the old light, and the last colors count")
+	is(saved().light, true, "saved")
+	start()
+	is(light(), "Soft false 2 Retro", "run again, there is one of it")
+	theirs.Parent = nil theirs.Parent = Lighting
+	is(light(), "Soft false 2 Retro", "the game's new colors don't win")
+	for _, child in Lighting:GetChildren() do child:Destroy() end
+	is(light(), "Soft false 1 Retro", "a new map takes it away: it comes back")
+	Lighting.PrioritizeLightingQuality = false
+	Lighting.LightingStyle = Style.Realistic
+	is(light(), "Soft false 1 Retro", "nor does its new light")
+	W.Destroy()
+	is(`{light()} {Lighting.ChildAdded:Count() + Lighting.ChildRemoved:Count()}`, "Realistic true 0 - 0", "without the menu, the game has its own back")
+	start()
+	is(light(), "Soft false 1 Retro", "it is remembered")
+	for _, object in frame:GetDescendants() do if object.Name == "Settings" and object.ClassName == "TextButton" then click(object) break end end
+	click(box("Legacy Lighting"))
+	is(light(), "Realistic true 0 -", "off again")
 	teleport:Fire(States.Failed)
 	is(#queue, 0, "not if one stays here")
 	teleport:Fire(States.Started) teleport:Fire(States.InProgress)
