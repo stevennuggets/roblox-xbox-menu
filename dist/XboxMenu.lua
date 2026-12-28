@@ -19,6 +19,7 @@ type Saved = {
 	classic: string, -- Roblox's old UI in the game: one of Classic.Modes
 	health: boolean, -- its health bar is there too if the game hides that
 	today: boolean, -- its settings have the options of Roblox's menu of today, too
+	lower: boolean, -- what the game has behind its top bar moves down
 	gamepad: number?, -- its "Gamepad Sensitivity"
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
@@ -79,7 +80,7 @@ function Files.Load(): Saved
 		emoji = emoji,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, visited = visited,
 		gamepad = if type(found.gamepad) == "number" then math.clamp(found.gamepad, 0.2, 4) else nil, -- what Roblox's own menu allows
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
@@ -1939,6 +1940,96 @@ function Leaderboard.New(root: Frame, xbox: boolean, act: (run: () -> ()) -> (),
 end
 
 return Leaderboard
+end)()
+
+local Lower = (function()
+-- Moves what the game has behind the old top bar below it. An experiment: what is right under that doesn't make room.
+local Players = game:GetService("Players")
+
+local Lower = {}
+
+type Lower = {
+	Update: (on: boolean) -> (), -- again and again: games make new things all the time
+	Destroy: () -> (),
+}
+
+function Lower.New(bar: GuiObject, screen: ScreenGui): Lower
+	-- kept: it was still there at the next look. If not, the game's script puts it back all the time, and it is left alone
+	local moved: { [GuiObject]: { from: UDim2, to: UDim2, kept: boolean } } = {}
+	local rested: { [GuiObject]: number } = {} -- where it was at the last look. What slides or follows somebody isn't touched
+
+	local function restore()
+		for object, one in moved do
+			if object.Position == one.to then
+				object.Position = one.from
+			end
+		end
+		table.clear(moved)
+		table.clear(rested)
+	end
+	local function look(home: Instance)
+		for object, one in moved do
+			if not object:IsDescendantOf(home) then
+				moved[object] = nil
+			elseif object.Position == one.to then
+				one.kept = true
+			elseif one.kept then
+				moved[object] = nil -- the game has moved it since
+			end
+		end
+		local top, high = bar.AbsolutePosition.Y, bar.AbsoluteSize.Y
+		local tall = screen.AbsoluteSize.Y / 2
+		local seen: { [GuiObject]: number } = {}
+		local function walk(parent: Instance, scale: number)
+			local children, laid = parent:GetChildren(), false
+			for _, child in children do
+				if child:IsA("UIScale") then
+					scale *= child.Scale
+				elseif child:IsA("UILayout") then
+					laid = true -- shortcut: these have no position of their own, so they stay. Move their parent if games need it
+				end
+			end
+			for _, child in children do
+				if child:IsA("Folder") or (child:IsA("ScreenGui") and child.Enabled) then
+					walk(child, scale)
+				elseif child:IsA("GuiObject") and not moved[child] then
+					local y, size = child.AbsolutePosition.Y, child.AbsoluteSize.Y
+					if size > tall then
+						if child:IsA("Frame") and child.BackgroundTransparency >= 1 then -- only holds others. Else a window, or what is behind all
+							walk(child, scale)
+						end
+					elseif not laid and size > 0 and y < top + high and y + size > top then
+						if rested[child] == y and scale > 0 then
+							local from = child.Position
+							child.Position = from + UDim2.fromOffset(0, math.ceil((high + math.max(0, top - y)) / scale))
+							moved[child] = { from = from, to = child.Position, kept = false }
+						else
+							seen[child] = y
+						end
+					end
+				end
+			end
+		end
+		walk(home, 1)
+		rested = seen
+	end
+
+	return {
+		Update = function(on)
+			if not on then
+				restore()
+				return
+			end
+			local home = (Players.LocalPlayer :: Player):FindFirstChildOfClass("PlayerGui")
+			if home then
+				look(home)
+			end
+		end,
+		Destroy = restore,
+	}
+end
+
+return Lower
 end)()
 
 local Cursor = (function()
@@ -4491,7 +4582,7 @@ local KEYS: { EnumItem } = {
 	Enum.KeyCode.DPadUp, Enum.KeyCode.DPadDown, Enum.KeyCode.DPadLeft, Enum.KeyCode.DPadRight,
 }
 
-type Wishes = { health: boolean, today: boolean, gamepad: number?, emoji: { string } } -- see Files.Saved. They can change at any time
+type Wishes = { health: boolean, today: boolean, lower: boolean, gamepad: number?, emoji: { string } } -- see Files.Saved. They can change at any time
 type Menu = { IsOpen: () -> boolean, Close: () -> () } -- the Xbox menu
 
 -- If this executor lets us have Escape and Tab
@@ -4756,6 +4847,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		who.Activated:Connect(toggleList)
 		stats.Activated:Connect(toggleList)
 	end
+	local lower = Lower.New(bar, gui)
 	local overlay = Kit.New("ImageLabel", root, { Name = "Hurt", Image = HURT, Visible = false, ZIndex = -1 })
 	local fading: Tween? = nil
 	local function hurt()
@@ -4902,6 +4994,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 			end
 			return
 		end
+		lower.Update(wishes.lower)
 		local see = 0.5
 		pcall(function()
 			see = (me :: any).PlayerGui:GetTopbarTransparency()
@@ -5031,6 +5124,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		hub.Destroy()
 		list.Destroy()
 		chat.Destroy()
+		lower.Destroy()
 		gui:Destroy()
 		for object in hidden do
 			object.Enabled = true
@@ -5088,6 +5182,8 @@ type Context = App & {
 	setHealth: (on: boolean) -> (),
 	today: () -> boolean, -- its settings have the options of today, too
 	setToday: (on: boolean) -> (),
+	lower: () -> boolean, -- what the game has behind its top bar moves down
+	setLower: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -7099,8 +7195,10 @@ function Console.New(context: Context): Console
 		end
 		onOff(0, "Always Show Health Bar", "Health", context.health, context.setHealth,
 			"The old health bar is always there. Games with their own then have two", "Games can hide the old health bar, as they could back then")
-		onOff(252, "Options of Today", "Today", context.today, context.setToday,
+		onOff(205, "Options of Today", "Today", context.today, context.setToday,
 			"The settings of the old menu also have the options of Roblox's menu of today", "The old menu has only the settings from back then")
+		onOff(410, "Move Game UI Down (Experimental)", "Lower", context.lower, context.setLower,
+			"What games have behind the top bar of PC 2016 moves below it. Some games may look odd", "The top bar of PC 2016 can cover buttons of the game")
 		context.focus(page)
 	end
 	local function openSettings()
@@ -8097,7 +8195,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.9.0"
+Menu.Version = "2.10.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -8217,6 +8315,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 		context.setToday = function(on: boolean)
 			saved.today = on
+			save()
+		end
+		context.lower = function()
+			return saved.lower
+		end
+		context.setLower = function(on: boolean)
+			saved.lower = on
 			save()
 		end
 		context.shortcut = function()

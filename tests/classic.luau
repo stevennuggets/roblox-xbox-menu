@@ -310,6 +310,46 @@ h.test(function()
 	is(serde.decode("json", h.files["DrawerUI/xbox/saved.json"]).health, true, "it is remembered")
 	click(page:find("Health"))
 	is(healthy(), false, "and off again")
+	-- what the game has behind the bar
+	local playerGui = add("Folder", nil, { Name = "PlayerGui" })
+	me.FindFirstChildOfClass = function() return playerGui end
+	local function place(object, y, high) object.fake.AbsolutePosition, object.fake.AbsoluteSize = env.Vector2.new(0, y), env.Vector2.new(100, high) return object end
+	place(root:find("OldRobloxUI"):find("TopBar"), -58, 36) -- as with today's inset
+	local hud = add("ScreenGui", playerGui)
+	local holder = place(add("Frame", hud, { BackgroundTransparency = 1 }), -58, 700)
+	add("UIScale", holder, { Scale = 0.5 })
+	local function thing(parent, y, high, class) return place(add(class or "TextButton", parent, { Position = env.UDim2.new(0.5, 0, 0, 4) }), y, high) end
+	local coins, under, high = thing(hud, -54, 40), thing(hud, 0, 40), thing(hud, -68, 40)
+	local small, window, moving = thing(holder, -54, 40), thing(hud, -58, 600, "ImageLabel"), thing(hud, -50, 20)
+	local inside, stubborn = thing(window, -54, 40), thing(hud, -54, 40)
+	local row = place(add("Frame", hud, { BackgroundTransparency = 1 }), -58, 700)
+	add("UIListLayout", row)
+	local listed = thing(row, -58, 40)
+	local function ys(...) local all = {} for _, one in { ... } do table.insert(all, one.Position.Y.Offset) end return table.concat(all, " ") end
+	look() look()
+	is(ys(coins), "4", "off at first: the game's UI stays")
+	click(page:find("Lower"))
+	look()
+	moving.fake.AbsolutePosition = env.Vector2.new(0, -48)
+	look()
+	is(ys(coins, high, small), "40 50 76", "what is behind the bar moves below it, whatever its scale")
+	is(ys(under, window, inside, moving, listed), "4 4 4 4 4", "the rest stays: what is below, windows, what moves, and lists")
+	stubborn.Position = env.UDim2.new(0.5, 0, 0, 4) -- by the game, at once
+	place(coins, -18, 40)
+	look() look() look()
+	is(ys(coins, stubborn), "40 4", "once, and it doesn't fight with the game")
+	coins.Position = env.UDim2.new(0.5, 0, 0, 9) -- by the game, later
+	place(coins, -49, 40)
+	look() look() look()
+	is(ys(coins), "45", "the game's new place counts")
+	high.Position = env.UDim2.new(0.5, 0, 0, 200) place(high, 142, 40)
+	click(page:find("Lower"))
+	look()
+	is(ys(coins, high, small), "9 200 4", "off: all is back, but for what the game has moved")
+	click(page:find("Lower"))
+	place(moving, 100, 20)
+	look() look()
+	is(ys(coins), "45", "on again")
 	-- today's options in the old settings
 	for key, value in { FramerateCap = 144, HapticStrength = 1, ReducedMotion = false, VoiceChatVolume = 1, VRComfortSetting = Enum.VRComfortSetting.Normal, VignetteEnabled = false, VREnabled = true, HasEverUsedVR = false } do choices[key] = value end
 	choices.GetDefaultFramerateCap = function() return 60 end

@@ -15,6 +15,7 @@ local Hub = require("./Hub")
 local Keyboard = require("./Keyboard")
 local Kit = require("./Kit")
 local Leaderboard = require("./Leaderboard")
+local Lower = require("./Lower")
 local Radial = require("./Radial")
 
 local Classic = {}
@@ -37,7 +38,7 @@ local KEYS: { EnumItem } = {
 	Enum.KeyCode.DPadUp, Enum.KeyCode.DPadDown, Enum.KeyCode.DPadLeft, Enum.KeyCode.DPadRight,
 }
 
-export type Wishes = { health: boolean, today: boolean, gamepad: number?, emoji: { string } } -- see Files.Saved. They can change at any time
+export type Wishes = { health: boolean, today: boolean, lower: boolean, gamepad: number?, emoji: { string } } -- see Files.Saved. They can change at any time
 export type Menu = { IsOpen: () -> boolean, Close: () -> () } -- the Xbox menu
 
 -- If this executor lets us have Escape and Tab
@@ -302,6 +303,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		who.Activated:Connect(toggleList)
 		stats.Activated:Connect(toggleList)
 	end
+	local lower = Lower.New(bar, gui)
 	local overlay = Kit.New("ImageLabel", root, { Name = "Hurt", Image = HURT, Visible = false, ZIndex = -1 })
 	local fading: Tween? = nil
 	local function hurt()
@@ -448,6 +450,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 			end
 			return
 		end
+		lower.Update(wishes.lower)
 		local see = 0.5
 		pcall(function()
 			see = (me :: any).PlayerGui:GetTopbarTransparency()
@@ -577,6 +580,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		hub.Destroy()
 		list.Destroy()
 		chat.Destroy()
+		lower.Destroy()
 		gui:Destroy()
 		for object in hidden do
 			object.Enabled = true

@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.9.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.10.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -35,6 +35,8 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
   Games can hide the old health bar, as they could back then. With "Always Show Health Bar" it is there in every game. It is off at first, as a game with its own health bar then has two.
 
   "Options of Today" adds what Roblox's menu of today has to the old settings, below the old ones: sound devices, translations, text size, performance stats, haptics, frame rate, VR and more. It is off at first. What a script can't change has no row: connecting voice chat, chat summaries, rephrased messages, the game's language, the language of chat translation, translation feedback, chat notifications, your badges and your account. The last button opens Roblox's own menu for those.
+
+  "Move Game UI Down (Experimental)" is for games with buttons or texts at the very top, which the top bar of "PC 2016" covers. It moves them below the bar, within about half a second, and back when you turn it off. It is off at first, as it can only guess: something may then cover what the game has right below, windows that nearly fill the screen stay where they are, and so does what a game lines up in a list by itself. The game's own scripts can see that its buttons have moved. "Xbox 2019" has no bar, so it does nothing there.
 - "Autoload" in the settings runs the menu again in the next game, when you go there from a game it runs in: with "Play" or "Join", or when the game sends you to another place. There it stays closed until you press the shortcut. It needs an executor with `queue_on_teleport`. For the games you start from Roblox itself, put this into the executor's folder for scripts that run by themselves, often called `autoexec`:
 
   ```lua
@@ -89,6 +91,7 @@ With these files, "Settings" at the bottom of Home also sets how loud the music 
 | `Classic.luau` | the old UI in the game: its top bar and keys, and what these open |
 | `Hub.luau` | its settings, help and players, leaving and resetting |
 | `Leaderboard.luau` | its list of the players |
+| `Lower.luau` | moves what the game has behind the top bar down |
 | `Radial.luau` | its round menu for gamepads |
 | `Kit.luau` | what these four share |
 | `Games.luau` | lists of games, friends, joining |

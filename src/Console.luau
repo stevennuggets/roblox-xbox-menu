@@ -51,6 +51,8 @@ export type Context = App & {
 	setHealth: (on: boolean) -> (),
 	today: () -> boolean, -- its settings have the options of today, too
 	setToday: (on: boolean) -> (),
+	lower: () -> boolean, -- what the game has behind its top bar moves down
+	setLower: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -2062,8 +2064,10 @@ function Console.New(context: Context): Console
 		end
 		onOff(0, "Always Show Health Bar", "Health", context.health, context.setHealth,
 			"The old health bar is always there. Games with their own then have two", "Games can hide the old health bar, as they could back then")
-		onOff(252, "Options of Today", "Today", context.today, context.setToday,
+		onOff(205, "Options of Today", "Today", context.today, context.setToday,
 			"The settings of the old menu also have the options of Roblox's menu of today", "The old menu has only the settings from back then")
+		onOff(410, "Move Game UI Down (Experimental)", "Lower", context.lower, context.setLower,
+			"What games have behind the top bar of PC 2016 moves below it. Some games may look odd", "The top bar of PC 2016 can cover buttons of the game")
 		context.focus(page)
 	end
 	local function openSettings()

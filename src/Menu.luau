@@ -11,7 +11,7 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.9.0"
+Menu.Version = "2.10.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -131,6 +131,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 		context.setToday = function(on: boolean)
 			saved.today = on
+			save()
+		end
+		context.lower = function()
+			return saved.lower
+		end
+		context.setLower = function(on: boolean)
+			saved.lower = on
 			save()
 		end
 		context.shortcut = function()
