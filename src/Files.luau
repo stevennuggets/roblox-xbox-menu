@@ -6,6 +6,8 @@ local HttpService = game:GetService("HttpService")
 local Files = {}
 
 Files.Folder = "DrawerUI/xbox" -- from when it was a part of drawer-ui, so nobody has to move the files
+-- When roblox-launch-helper starts a game
+Files.HelperModes = { "Never", "If Refused", "Always" }
 local SAVED = `{Files.Folder}/saved.json`
 
 export type Visited = { universe: number, place: number, name: string }
@@ -20,7 +22,7 @@ export type Saved = {
 	today: boolean, -- its settings have the options of Roblox's menu of today, too
 	lower: boolean, -- what the game has behind its top bar or corner moves down
 	arrow: boolean, -- the old mouse cursor
-	helper: boolean, -- asks roblox-launch-helper to start a game that this one can't go to
+	helper: string, -- one of Files.HelperModes
 	gamepad: number?, -- its "Gamepad Sensitivity"
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
@@ -77,11 +79,11 @@ function Files.Load(): Saved
 			table.insert(emoji, one)
 		end
 	end
-	return {
+	return { -- helper: a boolean in v2.12.0
 		emoji = emoji,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, helper = found.helper ~= false, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, helper = if found.helper == false then "Never" elseif table.find(Files.HelperModes, found.helper) then found.helper else "If Refused", visited = visited,
 		gamepad = if type(found.gamepad) == "number" then math.clamp(found.gamepad, 0.2, 4) else nil, -- what Roblox's own menu allows
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",

@@ -7,6 +7,8 @@ local HttpService = game:GetService("HttpService")
 local Files = {}
 
 Files.Folder = "DrawerUI/xbox" -- from when it was a part of drawer-ui, so nobody has to move the files
+-- When roblox-launch-helper starts a game
+Files.HelperModes = { "Never", "If Refused", "Always" }
 local SAVED = `{Files.Folder}/saved.json`
 
 type Visited = { universe: number, place: number, name: string }
@@ -21,7 +23,7 @@ type Saved = {
 	today: boolean, -- its settings have the options of Roblox's menu of today, too
 	lower: boolean, -- what the game has behind its top bar or corner moves down
 	arrow: boolean, -- the old mouse cursor
-	helper: boolean, -- asks roblox-launch-helper to start a game that this one can't go to
+	helper: string, -- one of Files.HelperModes
 	gamepad: number?, -- its "Gamepad Sensitivity"
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
@@ -78,11 +80,11 @@ function Files.Load(): Saved
 			table.insert(emoji, one)
 		end
 	end
-	return {
+	return { -- helper: a boolean in v2.12.0
 		emoji = emoji,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, helper = found.helper ~= false, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, helper = if found.helper == false then "Never" elseif table.find(Files.HelperModes, found.helper) then found.helper else "If Refused", visited = visited,
 		gamepad = if type(found.gamepad) == "number" then math.clamp(found.gamepad, 0.2, 4) else nil, -- what Roblox's own menu allows
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
@@ -575,25 +577,37 @@ end
 
 -- Starting it from outside doesn't help against these
 local GONE = { Enum.TeleportResult.GameNotFound, Enum.TeleportResult.GameEnded, Enum.TeleportResult.GameFull, Enum.TeleportResult.Flooded, Enum.TeleportResult.IsTeleporting }
--- Leaves this game for another. failed: it stays here, and why. outside: this game doesn't allow it, but the helper starts it. nil: don't ask the helper
-function Games.Join(place: number, server: string?, failed: (why: string) -> (), outside: (() -> ())?)
+-- Leaves this game for another. failed: it stays here, and why. helper: one of Files.HelperModes. outside: the helper starts it
+function Games.Join(place: number, server: string?, failed: (why: string) -> (), helper: string, outside: () -> ())
+	Files.Log(`Joining {string.format("%d", place)}{if server then ", a friend's server" else ""}`)
+	local function ask(): boolean
+		local taken = Files.Launch(place, server)
+		if taken then
+			outside()
+		else
+			Files.Log("The helper didn't answer")
+		end
+		return taken
+	end
+	if helper == "Always" then
+		task.spawn(function() -- it waits for the answer
+			if not ask() then
+				failed("The launch helper didn't answer. Either it isn't running, or it has just started a game.")
+			end
+		end)
+		return
+	end
 	local me = Players.LocalPlayer :: Player
 	local connection: RBXScriptConnection
 	connection = TeleportService.TeleportInitFailed:Connect(function(player, result, message)
 		if player == me then
 			connection:Disconnect()
 			Files.Log(`Refused: {message}`)
-			if outside and not table.find(GONE, result) then
-				if Files.Launch(place, server) then
-					outside()
-					return
-				end
-				Files.Log("The helper didn't answer")
+			if helper == "Never" or table.find(GONE, result) or not ask() then
+				failed(message)
 			end
-			failed(message)
 		end
 	end)
-	Files.Log(`Joining {string.format("%d", place)}{if server then ", a friend's server" else ""}`)
 	local ok, problem = pcall(function()
 		if server then
 			TeleportService:TeleportToPlaceInstance(place, server, me)
@@ -5414,8 +5428,8 @@ type Context = App & {
 	setToday: (on: boolean) -> (),
 	lower: () -> boolean, -- what the game has behind its top bar or corner moves down
 	setLower: (on: boolean) -> (),
-	helper: () -> boolean, -- see Files.Launch
-	setHelper: (on: boolean) -> (),
+	helper: () -> string, -- one of Files.HelperModes
+	setHelper: (mode: string) -> (),
 	arrow: () -> boolean, -- the old mouse cursor
 	setArrow: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
@@ -5482,6 +5496,11 @@ local BACKGROUNDS: { { name: string, about: string, there: () -> boolean } } = {
 	end },
 }
 local CLASSIC = { "The game keeps the UI of today", "The old top bar, settings and leaderboard", "The same as on the TV: larger, without the bar" } -- about Classic.Modes
+local HELPER: { [string]: string } = { -- about Files.HelperModes
+	Never = "Only Roblox's own way. When a game refuses, you get the link",
+	["If Refused"] = "Roblox's own way first. When a game refuses, the helper starts it",
+	Always = "The helper starts every game, without trying Roblox's own way",
+}
 local SHADE = 0.25 -- how much of the game comes through
 
 -- The app's sounds, by what the panel calls them
@@ -6055,11 +6074,9 @@ function Console.New(context: Context): Console
 				else `https://www.roblox.com/games/{place}`
 			local copied = setclipboard ~= nil and pcall(setclipboard, link)
 			fail("Unable to Join", `{why}\n{if copied then `The link to {if server then "their server" else "the game"} is copied, open it in a browser.` else link}`, 112)
-		end, if context.helper()
-			then function()
-				context.toast("This game doesn't allow it, so it is started from outside…")
-			end
-			else nil)
+		end, context.helper(), function()
+			context.toast("The helper starts it from outside…")
+		end)
 	end
 	-- How many like it: green, then red. Grey without any votes
 	local function rating(parent: Instance, x: number, y: number, up: number, down: number)
@@ -7447,8 +7464,17 @@ function Console.New(context: Context): Console
 		local screen = open("Launch Helper")
 		screen.left = left
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Helper" })
-		onOff(page, 75, 0, "Use the Helper", "Use", context.helper, context.setHelper,
-			"When a game doesn't let you go to another one, the helper on your PC starts it", "When a game doesn't let you go to another one, you only get the link")
+		local use, about = column(page, 75, 0, "Use the Helper", 1)
+		local showUse: () -> ()
+		local mode, dot = status(use, "Use", 1, function() -- the next one
+			context.setHelper(Files.HelperModes[table.find(Files.HelperModes, context.helper()) :: number % #Files.HelperModes + 1])
+			showUse()
+		end)
+		function showUse()
+			local now = context.helper()
+			mode.Text, about.Text, dot.BackgroundColor3 = now, HELPER[now], if now == "Never" then DISABLED else ENABLED
+		end
+		showUse()
 		local runs, more = column(page, 75, 205, "Program on Your PC", 1)
 		local check: () -> ()
 		local state, light = status(runs, "Check", 1, function()
@@ -7570,7 +7596,7 @@ function Console.New(context: Context): Console
 		end
 		local sayHelper: () -> ()
 		sayHelper = choice("Launch Helper", function()
-			return if context.helper() then "On" else "Off", "Starts games that this one doesn't let you go to"
+			return context.helper(), "When a program on your PC starts the games that you join"
 		end, function()
 			openHelper(sayHelper)
 		end)
@@ -8494,7 +8520,7 @@ local Players = game:GetService("Players")
 
 local Menu = {}
 
-Menu.Version = "2.12.0"
+Menu.Version = "2.13.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -8627,8 +8653,8 @@ function Menu.Start(quietly: boolean?): Window.Window
 		context.helper = function()
 			return saved.helper
 		end
-		context.setHelper = function(on)
-			saved.helper = on
+		context.setHelper = function(mode)
+			saved.helper = mode
 			save()
 		end
 		context.arrow = function()

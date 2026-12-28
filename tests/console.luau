@@ -184,7 +184,7 @@ h.test(function()
 	is(h.files[LAUNCH], "50", "not allowed: it asks the helper outside of the game")
 	h.files[LAUNCH] = nil -- as the helper does
 	task.wait(0.2)
-	is(`{screen():find("Error")} {toast()}`, "nil This game doesn't allow it, so it is started from outside…", "which starts it")
+	is(`{screen():find("Error")} {toast()}`, "nil The helper starts it from outside…", "which starts it")
 	click(screen():find("Play"))
 	failed:Fire(me, Result.GameFull, "full")
 	is(`{h.files[LAUNCH]} {screen():find("Error") ~= nil}`, "nil true", "a full one isn't started from there either")
@@ -257,7 +257,7 @@ h.test(function()
 	-- the program outside of the game
 	local LOG = "DrawerUI/xbox/launch-log.txt"
 	local launcher = screen():find("Launch Helper")
-	is(launcher.Parent:find("State").Text, "On", "the helper is used, if it runs")
+	is(launcher.Parent:find("State").Text, "If Refused", "the helper is used when Roblox refuses")
 	h.files[LOG] = "1 old\n2 caf\u{e9}\r\n"
 	click(launcher)
 	local page = screen():find("Helper")
@@ -272,10 +272,12 @@ h.test(function()
 	click(page:find("Clear Log"))
 	is(`{h.files[LOG]}{page:find("Lines").Text}`, "Nothing yet. Games that you join from this menu are listed here.", "it can be emptied")
 	click(page:find("Use"))
-	is(page:find("Use"):find("State").Text, "Disabled", "and not used")
+	is(page:find("Use"):find("State").Text, "Always", "and used for all games")
 	click(screen():find("Back"))
-	is(launcher.Parent:find("State").Text, "Off", "which the settings say, too")
+	is(launcher.Parent:find("State").Text, "Always", "which the settings say, too")
 	click(launcher)
+	click(screen():find("Helper"):find("Use"))
+	is(screen():find("Helper"):find("Use"):find("State").Text, "Never", "or for none")
 	click(screen():find("Helper"):find("Use"))
 	click(screen():find("Back"))
 	click(screen():find("Shortcut"))
@@ -338,6 +340,36 @@ h.test(function()
 	task.wait(1.7)
 	is(env.clipboard, "https://www.roblox.com/games/start?placeId=90&gameInstanceId=server-1", "not allowed: the link goes there too")
 	is(screen():find("Message").Text, "not allowed\nThe link to their server is copied, open it in a browser.\nError Code: 112", "and it says so")
+	click(screen():find("Ok"))
+	local function helperMode(presses)
+		click(screen():find("Home")) -- only there it has the settings
+		click(screen():find("Settings"))
+		click(screen():find("Launch Helper"))
+		for _ = 1, presses do click(screen():find("Helper"):find("Use")) end
+		local now = screen():find("Helper"):find("Use"):find("State").Text
+		task.wait(1.7) -- it looked whether the helper runs
+		click(screen():find("Back"))
+		click(screen():find("Back"))
+		click(screen():find("Friends"))
+		task.wait(0.05)
+		click(screen():find("List"):find("Ann"))
+		return now
+	end
+	is(helperMode(1), "Always", "only the helper")
+	click(screen():find("Join Game"))
+	is(`{#teleports} {failed:Count()} {h.files[LAUNCH]}`, "2 0 90 server-1", "doesn't try Roblox's way")
+	h.files[LAUNCH] = nil -- as the helper does
+	task.wait(0.2)
+	is(`{screen():find("Error")} {toast()}`, "nil The helper starts it from outside…", "and the helper starts it")
+	click(screen():find("List"):find("Ann"))
+	click(screen():find("Join Game"))
+	task.wait(1.7)
+	is(`{#teleports} {h.files[LAUNCH]} {string.find(screen():find("Message").Text, "The launch helper didn't answer", 1, true)}`, "2 nil 1", "without it, it says so, and still doesn't try Roblox's")
+	click(screen():find("Ok"))
+	is(helperMode(1), "Never", "only Roblox")
+	click(screen():find("Join Game"))
+	failed:Fire(me, Result.Unauthorized, "not allowed")
+	is(`{#teleports} {h.files[LAUNCH]} {screen():find("Error") ~= nil}`, "3 nil true", "doesn't ask the helper")
 	click(screen():find("Ok"))
 
 	click(screen():find("Avatar"))
@@ -679,6 +711,13 @@ h.test(function()
 		files["DrawerUI/xbox/saved.json"] = broken
 		start().Destroy()
 	end
+	files["DrawerUI/xbox/saved.json"] = '{"helper":false}'
+	local again = start()
+	again.Open()
+	for _, object in root:GetDescendants() do if object.Name == "Canvas" then canvas = object end end
+	click(screen():find("Settings"))
+	is(screen():find("Launch Helper").Parent:find("State").Text, "Never", "off in v2.12.0 stays off")
+	again.Destroy()
 	h.gui.ReducedMotionEnabled = true
 	for path in files do if string.find(path, "DrawerUI/xbox/", 1, true) then files[path] = nil end end
 end)

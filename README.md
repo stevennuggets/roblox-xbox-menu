@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.12.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.13.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -51,7 +51,7 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
   ```
 - In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
 - With a gamepad or in VR, a keyboard opens to search. On a gamepad, X is Backspace, Y space, the left trigger Shift, the right one Enter, LB and RB move the cursor, and B closes it. In VR, point at a key and pull the trigger or press A. The bar below the keyboard moves it. "Paste" needs an executor with `getclipboard`: in others, that key is called Clear and empties the text. 😀 shows emoji: all that Roblox can draw, without skin tones. The row above the space bar has a tab for each group there, such as animals or flags, and 🕒 for the ones typed last. The keys at its ends turn the page (left stick press, left trigger).
-- "Play" and "Join" leave the game for another one. Some games don't allow that. Then the link to the game (or to the server of your friend) is copied, and the old error screen says why. With [roblox-launch-helper](https://github.com/stevennuggets/roblox-launch-helper), a small program for Windows, the game starts anyway. "Launch Helper" in the settings shows whether it runs and a log of the games you joined and why Roblox refused, and turns it off for this menu.
+- "Play" and "Join" leave the game for another one. Some games don't allow that. Then the link to the game (or to the server of your friend) is copied, and the old error screen says why. With [roblox-launch-helper](https://github.com/stevennuggets/roblox-launch-helper), a small program for Windows, the game starts anyway. "Launch Helper" in the settings shows whether it runs and a log of the games you joined and why Roblox refused, and sets when it is used: "Never", "If Refused" (at first) or "Always", which doesn't try Roblox's own way at all.
 - Roblox asks before the avatar is saved. Most games show the new one after a respawn or a rejoin.
 - "Recently Played" lists the games in which this ran. As in the old menu, that and "Favorites" show from three games on.
 - "Favorite" on a game's page adds it to your favorites or removes it, after Roblox asked you. The thumbs open Roblox's own prompt for a rating. Roblox has that only for the game you are in.

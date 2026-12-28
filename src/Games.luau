@@ -294,25 +294,37 @@ end
 
 -- Starting it from outside doesn't help against these
 local GONE = { Enum.TeleportResult.GameNotFound, Enum.TeleportResult.GameEnded, Enum.TeleportResult.GameFull, Enum.TeleportResult.Flooded, Enum.TeleportResult.IsTeleporting }
--- Leaves this game for another. failed: it stays here, and why. outside: this game doesn't allow it, but the helper starts it. nil: don't ask the helper
-function Games.Join(place: number, server: string?, failed: (why: string) -> (), outside: (() -> ())?)
+-- Leaves this game for another. failed: it stays here, and why. helper: one of Files.HelperModes. outside: the helper starts it
+function Games.Join(place: number, server: string?, failed: (why: string) -> (), helper: string, outside: () -> ())
+	Files.Log(`Joining {string.format("%d", place)}{if server then ", a friend's server" else ""}`)
+	local function ask(): boolean
+		local taken = Files.Launch(place, server)
+		if taken then
+			outside()
+		else
+			Files.Log("The helper didn't answer")
+		end
+		return taken
+	end
+	if helper == "Always" then
+		task.spawn(function() -- it waits for the answer
+			if not ask() then
+				failed("The launch helper didn't answer. Either it isn't running, or it has just started a game.")
+			end
+		end)
+		return
+	end
 	local me = Players.LocalPlayer :: Player
 	local connection: RBXScriptConnection
 	connection = TeleportService.TeleportInitFailed:Connect(function(player, result, message)
 		if player == me then
 			connection:Disconnect()
 			Files.Log(`Refused: {message}`)
-			if outside and not table.find(GONE, result) then
-				if Files.Launch(place, server) then
-					outside()
-					return
-				end
-				Files.Log("The helper didn't answer")
+			if helper == "Never" or table.find(GONE, result) or not ask() then
+				failed(message)
 			end
-			failed(message)
 		end
 	end)
-	Files.Log(`Joining {string.format("%d", place)}{if server then ", a friend's server" else ""}`)
 	local ok, problem = pcall(function()
 		if server then
 			TeleportService:TeleportToPlaceInstance(place, server, me)

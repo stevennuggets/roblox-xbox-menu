@@ -53,8 +53,8 @@ export type Context = App & {
 	setToday: (on: boolean) -> (),
 	lower: () -> boolean, -- what the game has behind its top bar or corner moves down
 	setLower: (on: boolean) -> (),
-	helper: () -> boolean, -- see Files.Launch
-	setHelper: (on: boolean) -> (),
+	helper: () -> string, -- one of Files.HelperModes
+	setHelper: (mode: string) -> (),
 	arrow: () -> boolean, -- the old mouse cursor
 	setArrow: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
@@ -121,6 +121,11 @@ local BACKGROUNDS: { { name: string, about: string, there: () -> boolean } } = {
 	end },
 }
 local CLASSIC = { "The game keeps the UI of today", "The old top bar, settings and leaderboard", "The same as on the TV: larger, without the bar" } -- about Classic.Modes
+local HELPER: { [string]: string } = { -- about Files.HelperModes
+	Never = "Only Roblox's own way. When a game refuses, you get the link",
+	["If Refused"] = "Roblox's own way first. When a game refuses, the helper starts it",
+	Always = "The helper starts every game, without trying Roblox's own way",
+}
 local SHADE = 0.25 -- how much of the game comes through
 
 -- The app's sounds, by what the panel calls them
@@ -694,11 +699,9 @@ function Console.New(context: Context): Console
 				else `https://www.roblox.com/games/{place}`
 			local copied = setclipboard ~= nil and pcall(setclipboard, link)
 			fail("Unable to Join", `{why}\n{if copied then `The link to {if server then "their server" else "the game"} is copied, open it in a browser.` else link}`, 112)
-		end, if context.helper()
-			then function()
-				context.toast("This game doesn't allow it, so it is started from outside…")
-			end
-			else nil)
+		end, context.helper(), function()
+			context.toast("The helper starts it from outside…")
+		end)
 	end
 	-- How many like it: green, then red. Grey without any votes
 	local function rating(parent: Instance, x: number, y: number, up: number, down: number)
@@ -2086,8 +2089,17 @@ function Console.New(context: Context): Console
 		local screen = open("Launch Helper")
 		screen.left = left
 		local page = frame(screen.frame, 0, 0, Console.Size.X, Console.Size.Y, { Name = "Helper" })
-		onOff(page, 75, 0, "Use the Helper", "Use", context.helper, context.setHelper,
-			"When a game doesn't let you go to another one, the helper on your PC starts it", "When a game doesn't let you go to another one, you only get the link")
+		local use, about = column(page, 75, 0, "Use the Helper", 1)
+		local showUse: () -> ()
+		local mode, dot = status(use, "Use", 1, function() -- the next one
+			context.setHelper(Files.HelperModes[table.find(Files.HelperModes, context.helper()) :: number % #Files.HelperModes + 1])
+			showUse()
+		end)
+		function showUse()
+			local now = context.helper()
+			mode.Text, about.Text, dot.BackgroundColor3 = now, HELPER[now], if now == "Never" then DISABLED else ENABLED
+		end
+		showUse()
 		local runs, more = column(page, 75, 205, "Program on Your PC", 1)
 		local check: () -> ()
 		local state, light = status(runs, "Check", 1, function()
@@ -2209,7 +2221,7 @@ function Console.New(context: Context): Console
 		end
 		local sayHelper: () -> ()
 		sayHelper = choice("Launch Helper", function()
-			return if context.helper() then "On" else "Off", "Starts games that this one doesn't let you go to"
+			return context.helper(), "When a program on your PC starts the games that you join"
 		end, function()
 			openHelper(sayHelper)
 		end)
