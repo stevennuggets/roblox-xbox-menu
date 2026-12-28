@@ -8,21 +8,30 @@ local Classic = require("./Classic")
 local Console = require("./Console")
 local Files = require("./Files")
 local Games = require("./Games")
+local Loading = require("./Loading")
 local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.13.0"
+Menu.Version = "2.14.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
 local AGAIN = [[
+local FILE = "DrawerUI/xbox/menu.lua" -- the last one, as the old loading screen can't wait for a download
+pcall(function() loadstring(readfile(FILE))().Loading() end)
 local code
 repeat
 	task.spawn(function() code = game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua") end)
 	task.wait(3) -- right after a join, the first try can fail
 until type(code) == "string" and game:IsLoaded()
+pcall(writefile, FILE, code)
 loadstring(code)().Start(true)]]
+
+-- Shows the old loading screen that the user chose, if the game still loads
+function Menu.Loading()
+	Loading.Show(Files.Load().loading)
+end
 
 -- Shows the menu. Run again, it replaces the one that is there. Returns its window: Open, Close, Toggle, IsOpen, Destroy
 -- quietly: stays closed until the shortcut is pressed, if there is one
@@ -147,6 +156,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 		end
 		context.setHelper = function(mode)
 			saved.helper = mode
+			save()
+		end
+		context.loading = function()
+			return saved.loading
+		end
+		context.setLoading = function(mode)
+			saved.loading = mode
 			save()
 		end
 		context.arrow = function()

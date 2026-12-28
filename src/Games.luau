@@ -7,6 +7,7 @@ local SocialService = game:GetService("SocialService")
 local TeleportService = game:GetService("TeleportService")
 
 local Files = require("./Files")
+local Loading = require("./Loading")
 
 local Games = {}
 
@@ -325,18 +326,21 @@ function Games.Join(place: number, server: string?, failed: (why: string) -> (),
 			end
 		end
 	end)
-	local ok, problem = pcall(function()
-		if server then
-			TeleportService:TeleportToPlaceInstance(place, server, me)
-		else
-			TeleportService:Teleport(place, me)
+	task.spawn(function() -- the copy can take a moment
+		local ok, problem = pcall(function()
+			local screen: any = Loading.Copy()
+			if server then
+				TeleportService:TeleportToPlaceInstance(place, server, me, "", nil, screen)
+			else
+				TeleportService:Teleport(place, me, nil, screen)
+			end
+		end)
+		if not ok then
+			connection:Disconnect()
+			Files.Log(`Refused: {problem}`)
+			failed(tostring(problem))
 		end
 	end)
-	if not ok then
-		connection:Disconnect()
-		Files.Log(`Refused: {problem}`)
-		failed(tostring(problem))
-	end
 end
 
 return Games

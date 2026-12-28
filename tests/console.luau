@@ -43,11 +43,11 @@ h.test(function()
 	} end
 	local everyone = { { Id = 3, Username = "ann", DisplayName = "Ann" }, { Id = 4, Username = "zoe", DisplayName = "" } }
 	for i = 1, 70 do table.insert(everyone, { Id = 100 + i, Username = "x", DisplayName = string.format("Away %02d", i) }) end
-	local teleports, failed = {}, h.signal()
+	local teleports, failed, carried = {}, h.signal(), nil
 	services.TeleportService = {
 		TeleportInitFailed = failed,
-		Teleport = function(_, place, player) table.insert(teleports, `{place} {player == me}`) end,
-		TeleportToPlaceInstance = function(_, place, server) table.insert(teleports, `{place} {server}`) end,
+		Teleport = function(_, place, player, _, screen) carried = screen table.insert(teleports, `{place} {player == me}`) end,
+		TeleportToPlaceInstance = function(_, place, server, _, _, _, screen) carried = screen table.insert(teleports, `{place} {server}`) end,
 	}
 
 	-- --- an avatar ---
@@ -366,6 +366,59 @@ h.test(function()
 	task.wait(1.7)
 	is(`{#teleports} {h.files[LAUNCH]} {string.find(screen():find("Message").Text, "The launch helper didn't answer", 1, true)}`, "2 nil 1", "without it, it says so, and still doesn't try Roblox's")
 	click(screen():find("Ok"))
+	-- the old loading screen, from the press on
+	h.gui.GetErrorMessage = function() return "" end
+	services.MarketplaceService.GetProductInfoAsync = function(_, place) return { Name = `Game {place}`, Creator = { Name = "Ann" } } end
+	local function cover() return root:find("OldLoadingScreen") end
+	local function toasts() local n = 0 for _, object in root:GetDescendants() do if object.Name == "Toast" then n += 1 end end return n end
+	click(screen():find("Home"))
+	click(screen():find("Settings"))
+	click(screen():find("Loading Screen"))
+	is(screen():find("Loading Screen").Parent:find("State").Text, "PC 2016", "a box in the settings")
+	click(screen():find("Back"))
+	click(screen():find("Friends"))
+	task.wait(0.05)
+	click(screen():find("List"):find("Ann"))
+	local before = toasts()
+	click(screen():find("Join Game"))
+	is(`{cover():find("Place").Text} {h.files[LAUNCH]}`, "Game 90 90 server-1", "it is there at once, with the other game's name")
+	local pressed = h.bound.XboxMenu.fn("", env.Enum.UserInputState.Begin, { UserInputType = env.Enum.UserInputType.Gamepad1, KeyCode = env.Enum.KeyCode.ButtonB, Position = V3.zero })
+	is(`{pressed == env.Enum.ContextActionResult.Sink} {window.Visible}`, "true true", "the menu below gets no buttons")
+	h.files[LAUNCH] = nil -- as the helper does
+	task.wait(0.2)
+	h.frame:Fire(20)
+	is(`{cover() ~= nil} {toasts() - before}`, "true 0", "it waits for the helper's game, without messages")
+	h.frame:Fire(11)
+	h.frame:Fire(1)
+	is(cover(), nil, "but not forever")
+	click(screen():find("List"):find("Ann"))
+	click(screen():find("Join Game"))
+	task.wait(1.7)
+	h.frame:Fire(1)
+	is(`{cover()} {screen():find("Error") ~= nil}`, "nil true", "it makes room for what went wrong")
+	click(screen():find("Ok"))
+	is(helperMode(1), "Never", "Roblox's own way")
+	services.MarketplaceService.GetProductInfoAsync = function(_, place) task.wait(0.15) return { Name = `Slow {place}`, Creator = { Name = "Ann" } } end
+	click(screen():find("Join Game"))
+	is(#teleports, 2, "it waits for the name")
+	task.wait(0.4)
+	is(`{#teleports} {carried.Name} {carried:find("Place").Text} {carried ~= cover()}`, "3 OldLoadingScreen Slow 90 true", "then Roblox takes a copy along")
+	table.remove(teleports)
+	failed:Fire(me, Result.Unauthorized, "not allowed")
+	h.frame:Fire(1)
+	click(screen():find("Ok"))
+	is(helperMode(2), "Always", "back to the helper")
+	click(screen():find("Join Game"))
+	h.files[LAUNCH] = nil
+	task.wait(0.2)
+	h.frame:Fire(31)
+	h.frame:Fire(1)
+	click(screen():find("Home"))
+	click(screen():find("Settings"))
+	click(screen():find("Loading Screen"))
+	click(screen():find("Loading Screen"))
+	is(screen():find("Loading Screen").Parent:find("State").Text, "Off", "off again")
+	click(screen():find("Back"))
 	is(helperMode(1), "Never", "only Roblox")
 	click(screen():find("Join Game"))
 	failed:Fire(me, Result.Unauthorized, "not allowed")

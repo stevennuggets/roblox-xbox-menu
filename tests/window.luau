@@ -95,6 +95,7 @@ h.test(function()
 	env.game.HttpGet = before
 	for _, object in root:GetDescendants() do if object.Name == "Window" then frame = object end end
 	is(`{#root:GetChildren()} {frame.Visible} {again.IsOpen()}`, "1 false false", "there it waits for the shortcut")
+	is(files["DrawerUI/xbox/menu.lua"] == source(env.game), true, "kept for the next loading screen")
 	env.queue_on_teleport = nil
 	menu = env.loadstring(source(env.game))()
 	start()

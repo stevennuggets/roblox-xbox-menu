@@ -12,6 +12,7 @@ local Classic = require("./Classic")
 local Files = require("./Files")
 local Games = require("./Games")
 local Hush = require("./Hush")
+local Loading = require("./Loading")
 local Scenery = require("./Scenery")
 
 local Console = {}
@@ -55,6 +56,8 @@ export type Context = App & {
 	setLower: (on: boolean) -> (),
 	helper: () -> string, -- one of Files.HelperModes
 	setHelper: (mode: string) -> (),
+	loading: () -> string, -- one of Loading.Modes
+	setLoading: (mode: string) -> (),
 	arrow: () -> boolean, -- the old mouse cursor
 	setArrow: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
@@ -691,8 +694,14 @@ function Console.New(context: Context): Console
 		return found
 	end
 	local function join(place: number, server: string?)
-		context.toast("Joining…")
+		local uncover = Loading.Show(context.loading(), place)
+		if not uncover then
+			context.toast("Joining…")
+		end
 		Games.Join(place, server, function(why)
+			if uncover then
+				uncover()
+			end
 			-- Many games don't let anything send players to someone else's game
 			local link = if server
 				then `https://www.roblox.com/games/start?placeId={place}&gameInstanceId={server}`
@@ -700,7 +709,9 @@ function Console.New(context: Context): Console
 			local copied = setclipboard ~= nil and pcall(setclipboard, link)
 			fail("Unable to Join", `{why}\n{if copied then `The link to {if server then "their server" else "the game"} is copied, open it in a browser.` else link}`, 112)
 		end, context.helper(), function()
-			context.toast("The helper starts it from outside…")
+			if not uncover then
+				context.toast("The helper starts it from outside…")
+			end
 		end)
 	end
 	-- How many like it: green, then red. Grey without any votes
@@ -2219,6 +2230,12 @@ function Console.New(context: Context): Console
 				openClassic(write)
 			end)
 		end
+		choice("Loading Screen", function()
+			local now = context.loading()
+			return now, if now == "Off" then "Today's, when you join a game" else "The old one, when you join a game"
+		end, function()
+			context.setLoading(Loading.Modes[(table.find(Loading.Modes, context.loading()) or 1) % #Loading.Modes + 1])
+		end)
 		local sayHelper: () -> ()
 		sayHelper = choice("Launch Helper", function()
 			return context.helper(), "When a program on your PC starts the games that you join"

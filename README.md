@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.13.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.14.0/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -42,13 +42,17 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
 - "Autoload" in the settings runs the menu again in the next game, when you go there from a game it runs in: with "Play" or "Join", or when the game sends you to another place. There it stays closed until you press the shortcut. It needs an executor with `queue_on_teleport`. For the games you start from Roblox itself, put this into the executor's folder for scripts that run by themselves, often called `autoexec`:
 
   ```lua
+  local FILE = "DrawerUI/xbox/menu.lua" -- the last one, as the old loading screen can't wait for a download
+  pcall(function() loadstring(readfile(FILE))().Loading() end)
   local code
   repeat
   	task.spawn(function() code = game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/main/dist/XboxMenu.lua") end)
   	task.wait(3) -- right after a join, the first try can fail
   until type(code) == "string" and game:IsLoaded()
+  pcall(writefile, FILE, code)
   loadstring(code)().Start(true)
   ```
+- "Loading Screen" in the settings shows Roblox's old one from when you press "Play" or "Join", and while the next game loads: that of the PC of 2016, or of the Xbox of 2019. The second part needs the script above, as it is now, or "Autoload", and works from the second game on. Roblox takes it along to the next game, but not when the launch helper starts that: then Roblox shows its own in between. If this game is still there after 30 seconds, it goes. It doesn't show in VR. It has no button to cancel.
 - In VR, point with the laser and pull the trigger. Hold the trigger and drag to scroll. To move the menu, hold the trigger on the bar below it, or hold a grip on it. Meanwhile, the right stick moves it nearer or farther, and the left one tilts it. It stays there and opens there the next time. Press the bar twice to put it back in front of you.
 - With a gamepad or in VR, a keyboard opens to search. On a gamepad, X is Backspace, Y space, the left trigger Shift, the right one Enter, LB and RB move the cursor, and B closes it. In VR, point at a key and pull the trigger or press A. The bar below the keyboard moves it. "Paste" needs an executor with `getclipboard`: in others, that key is called Clear and empties the text. 😀 shows emoji: all that Roblox can draw, without skin tones. The row above the space bar has a tab for each group there, such as animals or flags, and 🕒 for the ones typed last. The keys at its ends turn the page (left stick press, left trigger).
 - "Play" and "Join" leave the game for another one. Some games don't allow that. Then the link to the game (or to the server of your friend) is copied, and the old error screen says why. With [roblox-launch-helper](https://github.com/stevennuggets/roblox-launch-helper), a small program for Windows, the game starts anyway. "Launch Helper" in the settings shows whether it runs and a log of the games you joined and why Roblox refused, and sets when it is used: "Never", "If Refused" (at first) or "Always", which doesn't try Roblox's own way at all.

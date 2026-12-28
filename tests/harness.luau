@@ -173,6 +173,13 @@ local function newInstance(class)
 	return state.proxy
 end
 
+function methods.Clone(self)
+	local copy = newInstance(self.real.ClassName)
+	states[copy].real, states[copy].attributes = self.real:Clone(), table.clone(self.attributes)
+	for _, child in self.children do child:Clone().Parent = copy end
+	return copy
+end
+
 local Enum = roblox.Enum
 local bound = {}
 local root = newInstance("Folder")
@@ -227,6 +234,7 @@ local services = {
 		JSONEncode = function(_, value) return serde.encode("json", value) end,
 		JSONDecode = function(_, text) return serde.decode("json", text) end,
 	},
+	MarketplaceService = {}, ReplicatedFirst = {},
 	TeleportService = {}, -- the tests that use these replace them
 	AvatarEditorService = {}, SocialService = {}, CaptureService = {}, LocalizationService = {}, StarterGui = {}, Teams = {},
 	ContextActionService = {

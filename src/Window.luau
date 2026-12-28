@@ -15,6 +15,7 @@ local Cursor = require("./Cursor")
 local Files = require("./Files")
 local Games = require("./Games")
 local Keyboard = require("./Keyboard")
+local Loading = require("./Loading")
 local Pad = require("./Pad")
 
 local Window = {}
@@ -367,7 +368,9 @@ function Window.New(saved: Files.Saved, save: () -> (), new: (app: Console.App) 
 	end
 	function onButton(_, state, input)
 		local key, begin = input.KeyCode, state == Enum.UserInputState.Begin
-		if table.find(STICKS, key) then
+		if begin and Loading.Covers() then
+			return SINK
+		elseif table.find(STICKS, key) then
 			if not onStick(key, input.Position) then
 				return PASS
 			elseif board.Held() then
