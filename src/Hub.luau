@@ -33,6 +33,7 @@ export type Host = {
 	own: () -> (), -- opens Roblox's own menu
 	today: () -> boolean, -- whether the settings have the options of that one, too
 	talks: () -> boolean, -- the user is in the game's voice chat
+	keep: (gamepad: number) -> (), -- remembers that sensitivity
 	changed: (open: boolean) -> (),
 }
 export type Hub = { Open: (page: string?) -> (), Close: () -> (), Back: () -> (), IsOpen: () -> boolean, Destroy: () -> () }
@@ -290,6 +291,7 @@ function Hub.New(host: Host): Hub
 		if UserInputService.GamepadEnabled then -- the old menu had none, as it couldn't be changed. 0.2 is what everybody starts with, and the least
 			slider(page, "Gamepad Sensitivity", math.round(settings_.GamepadCameraSensitivity / 0.2), 1, function(step)
 				settings_.GamepadCameraSensitivity = step * 0.2
+				host.keep(step * 0.2)
 			end)
 		end
 		local sound = Kit.New("Sound", shield, {

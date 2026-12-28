@@ -103,7 +103,7 @@ h.test(function()
 	local M = start.Start(true)
 	local old = root:find("OldRobloxUI")
 	local function press(name, code, state, position)
-		local result = bound[`OldUi{name}`].fn("", state or State.Begin, { KeyCode = code, Position = position or V3.new(), UserInputType = Input.Keyboard })
+		local result = bound[`OldUi{name}`].fn("", state or State.Begin, { KeyCode = code, Position = position or V3.new(), UserInputType = Input.Keyboard, UserInputState = state or State.Begin })
 		task.wait(0.05)
 		return result
 	end
@@ -232,6 +232,13 @@ h.test(function()
 	gui.SelectedCoreObject = page:find("Gamepad Sensitivity"):find("Control")
 	arrow(Key.Right, true) arrow(Key.Right, false)
 	is(`{math.round(choices.GamepadCameraSensitivity * 100)} {math.round(choices.MouseSensitivity * 100)}`, "120 6", "and the gamepad")
+	task.wait(0.6)
+	local function kept() return math.round(serde.decode("json", h.files["DrawerUI/xbox/saved.json"]).gamepad * 100) end
+	is(kept(), 120, "we remember that one")
+	choices.GamepadCameraSensitivity = 3
+	gui.MenuClosed:Fire()
+	task.wait(0.6)
+	is(kept(), 300, "also what is chosen in Roblox's own menu")
 	press("HubKeys", Key.L)
 	is(`{hub():find("Question").Text} {hub():find("Bar").Visible}`, "Are you sure you want to leave the game? false", "it asks first")
 	click(hub():find("Don't Leave"))
@@ -356,10 +363,12 @@ h.test(function()
 	is(`{friendsPart.Size.Y.Offset} {send.Visible} {#search:GetChildren()}`, "63 true 0", "and the friends")
 
 	-- --- the Xbox ---
-	h.files["DrawerUI/xbox/saved.json"] = serde.encode("json", { classic = "Xbox 2019", key = "Home", visited = {} })
+	h.files["DrawerUI/xbox/saved.json"] = serde.encode("json", { classic = "Xbox 2019", key = "Home", gamepad = 1.2, visited = {} })
+	choices.GamepadCameraSensitivity = 0.2 -- Roblox forgot it
 	M = start.Start(true)
 	old = root:find("OldRobloxUI")
 	list = old:find("Leaderboard")
+	is(choices.GamepadCameraSensitivity, 1.2, "the gamepad's sensitivity is back")
 	is(`{old:find("StatName").Text} {old:find("StatValue").Text} {list.Visible} {old:find("Settings")}`, " Cash: 1234567 false nil", "its corner. No bar, and the list is closed")
 	press("Main", Key.Tab)
 	is(`{list.Visible} {list:FindFirstChild("Me"):find("Title").Text} {gui.SelectedCoreObject}`, "true Cash nil", "the list in the middle")
@@ -380,6 +389,40 @@ h.test(function()
 	press("RadialKeys", Key.Thumbstick1, State.Change, V3.new(-0.9, 0.5, 0))
 	press("RadialKeys", Key.ButtonA)
 	is(chatOn, true, "and the chat")
+	-- typing with a gamepad
+	local said = {}
+	services.TextChatService.FindFirstChild = function(_, name)
+		return if name == "TextChannels" then { FindFirstChild = function() return { SendAsync = function(_, text) table.insert(said, text) end } end } else nil
+	end
+	local function type_()
+		press("Main", Key.ButtonStart)
+		press("RadialKeys", Key.Thumbstick1, State.Change, V3.new(-0.9, 0.5, 0))
+		press("RadialKeys", Key.ButtonA)
+	end
+	local function keys() local all = old:find("Keyboard") return all ~= nil and all.Visible end
+	chatOn = false
+	rawset(input, "last", Input.Gamepad1)
+	type_()
+	is(`{chatOn} {keys()}`, "true true", "the chat opens with the keyboard")
+	is(`{press("Type", Key.ButtonStart)} {keys()}`, `{SINK} true`, "Start doesn't open Roblox's menu meanwhile")
+	press("Type", Key.ButtonA) press("Type", Key.DPadRight) press("Type", Key.DPadRight, State.End) press("Type", Key.ButtonA)
+	press("Type", Key.ButtonR2)
+	is(`{table.concat(said, ",")} {keys()} {chatOn} {bound.OldUiType}`, "gh false true nil", "the right trigger sends it, once, and the chat stays")
+	type_() press("Type", Key.ButtonA) press("Type", Key.ButtonB)
+	is(`{#said} {keys()} {chatOn}`, "1 false true", "B sends nothing")
+	type_()
+	is(old:find("Keyboard"):find("Text").Text, "| Say something to everybody here", "and what was typed is gone")
+	press("Type", Key.ButtonB)
+	is(`{#said} {chatOn}`, "1 false", "B with nothing typed hides the chat that was there")
+	type_() press("Type", Key.ButtonB)
+	is(chatOn, true, "but not one that wasn't")
+	h.vr.VREnabled = true
+	type_()
+	is(`{chatOn} {keys()}`, "false false", "in VR it is only shown and hidden")
+	h.vr.VREnabled = false
+	rawset(input, "last", Input.MouseMovement)
+	type_()
+	is(`{chatOn} {keys()}`, "true false", "and with a mouse")
 	openList()
 	local function at() return gui.SelectedCoreObject and `{gui.SelectedCoreObject.Parent.Name} {gui.SelectedCoreObject.Name}` end
 	is(`{at()} {bound.OldUiListFreeze ~= nil}`, "Me Back true", "with a gamepad, on the first player")

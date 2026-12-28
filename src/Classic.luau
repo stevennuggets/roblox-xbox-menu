@@ -8,9 +8,11 @@ local RunService = game:GetService("RunService")
 local StarterGui: any = game:GetService("StarterGui")
 local TextChatService: any = game:GetService("TextChatService")
 local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
 
 local Chat = require("./Chat")
 local Hub = require("./Hub")
+local Keyboard = require("./Keyboard")
 local Kit = require("./Kit")
 local Leaderboard = require("./Leaderboard")
 local Radial = require("./Radial")
@@ -27,7 +29,14 @@ local HURT = "rbxassetid://34854607"
 local COLORS = { { 0.1, Color3.fromRGB(255, 28, 0) }, { 0.5, Color3.fromRGB(250, 235, 0) }, { 0.8, Color3.fromRGB(27, 252, 107) } } :: { { any } }
 local TODAY = { { "TopBarApp", "TopBarApp" }, { "PlayerList" } } -- Roblox's own, in CoreGui
 
-export type Wishes = { health: boolean, today: boolean } -- see Files.Saved. They can change at any time
+-- What the keyboard for the chat takes from the game. Start would open Roblox's own menu
+local KEYS: { EnumItem } = {
+	Enum.KeyCode.ButtonA, Enum.KeyCode.ButtonB, Enum.KeyCode.ButtonX, Enum.KeyCode.ButtonY, Enum.KeyCode.ButtonL1, Enum.KeyCode.ButtonR1,
+	Enum.KeyCode.ButtonL2, Enum.KeyCode.ButtonR2, Enum.KeyCode.ButtonL3, Enum.KeyCode.ButtonStart, Enum.KeyCode.Thumbstick1,
+	Enum.KeyCode.DPadUp, Enum.KeyCode.DPadDown, Enum.KeyCode.DPadLeft, Enum.KeyCode.DPadRight,
+}
+
+export type Wishes = { health: boolean, today: boolean, gamepad: number? } -- see Files.Saved. They can change at any time
 export type Menu = { IsOpen: () -> boolean, Close: () -> () } -- the Xbox menu
 
 -- If this executor lets us have Escape and Tab
@@ -57,7 +66,7 @@ function Classic.ColorOf(health: number): Color3
 end
 
 -- mode: one of Classic.Modes, but not "Off". Returns what takes it all away again
-function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
+function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ()): () -> ()
 	local xbox = mode == "Xbox 2019"
 	local me = Players.LocalPlayer :: Player
 	local gui = Kit.New("ScreenGui", nil, { Name = "OldRobloxUI", ResetOnSpawn = false, DisplayOrder = ORDER, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
@@ -111,6 +120,86 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 			StarterGui:SetCore("ChatActive", not chatting())
 		end)
 		refresh()
+	end
+	-- With a gamepad, one types in here, on the keyboard of the Xbox menu's search. It is off the screen: the keyboard shows the text
+	local shared_: any = if getgenv then getgenv() else _G
+	local box = Kit.New("TextBox", body, { Name = "Say", Position = UDim2.fromOffset(-100, -100), Size = UDim2.fromOffset(10, 10), Text = "", PlaceholderText = "Say something to everybody here", ClearTextOnFocus = false, Selectable = false })
+	local hides = false -- the chat was there already: closed with nothing typed, the keyboard hides it
+	local keyboard = Keyboard.New({
+		shared = shared_,
+		root = body,
+		menu = body, -- it has no other text box
+		board = { -- never in VR, see typeChat
+			Floats = function()
+				return false
+			end,
+			Keys = function() end,
+			Front = function() end,
+		} :: any,
+		covers = function(object, point)
+			local at = Vector2.new(point.X, point.Y) - object.AbsolutePosition
+			return at.X >= 0 and at.Y >= 0 and at.X <= object.AbsoluteSize.X and at.Y <= object.AbsoluteSize.Y
+		end,
+		isPress = function(input)
+			return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+		end,
+		onHover = function(object, paint)
+			object.MouseEnter:Connect(function()
+				paint(true)
+			end)
+			object.MouseLeave:Connect(function()
+				paint(false)
+			end)
+		end,
+		mover = function(parent)
+			return Kit.New("TextButton", parent, { Name = "Mover", Visible = false })
+		end,
+		take = function(run)
+			Kit.Unbind("Type")
+			if run then
+				Kit.Bind("Type", 3, KEYS, function(_, input)
+					return run(input.KeyCode, input.UserInputState, input.Position)
+				end, true)
+			elseif hides and box.Text == "" then
+				toggleChat()
+			end
+		end,
+		play = function() end,
+	})
+	local function stopTyping()
+		hides = false
+		keyboard.Close()
+	end
+	-- The chat that everybody in the server sees, whatever tab is open
+	local function channel(): any
+		local ok, found = pcall(function(): any
+			local all = TextChatService:FindFirstChild("TextChannels")
+			local general = all and all:FindFirstChild("RBXGeneral")
+			return general or TextChatService:FindFirstChildOfClass("ChatInputBarConfiguration").TargetTextChannel
+		end)
+		return if ok then found else nil
+	end
+	box.FocusLost:Connect(function(enter: boolean)
+		local text, to = box.Text, channel()
+		if enter and to and string.find(text, "%S") then
+			box.Text = "" -- once
+			pcall(function()
+				to:SendAsync(text)
+			end)
+		end
+	end)
+	local function typeChat()
+		local pad = string.find(UserInputService:GetLastInputType().Name, "^Gamepad") ~= nil
+		if not pad or VRService.VREnabled or shared_.DrawerUITyping or not channel() then
+			toggleChat()
+			return
+		end
+		hides = chatting()
+		if not hides then
+			toggleChat()
+		end
+		box.Text = ""
+		box:CaptureFocus() -- opens the keyboard
 	end
 	-- Roblox's voice chat, nil if the user isn't in it
 	local function voice(): any
@@ -250,6 +339,10 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 		talks = function()
 			return voice() ~= nil
 		end,
+		keep = function(gamepad)
+			wishes.gamepad = gamepad
+			save()
+		end,
 		height = function()
 			return body.AbsoluteSize.Y / scale.Scale
 		end,
@@ -306,7 +399,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 		end, toggleBackpack),
 		slice("Chat", function()
 			return core("Chat")
-		end, toggleChat),
+		end, typeChat),
 	})
 
 	function refresh()
@@ -319,6 +412,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 		if menu.IsOpen() then
 			hub.Close()
 			radial.Close()
+			stopTyping()
 		end
 		local scores = core("PlayerList")
 		local board = Leaderboard.Read()
@@ -444,6 +538,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 	on(GuiService.MenuOpened, function()
 		hub.Close()
 		radial.Close()
+		stopTyping()
 		listen(false)
 	end)
 	pcall(function() -- not in games with the old chat
@@ -470,6 +565,8 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes): () -> ()
 		end
 		Kit.Unbind("Main")
 		listen(false)
+		hides = false
+		keyboard.Destroy()
 		radial.Destroy()
 		hub.Destroy()
 		list.Destroy()

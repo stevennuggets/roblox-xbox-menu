@@ -87,9 +87,9 @@ function Kit.Button(parent: Instance, name: string, text: string, size: UDim2, p
 end
 
 -- run says whether it takes the key. What it leaves goes on to Roblox and the game
-function Kit.Bind(name: string, level: number, keys: { EnumItem }, run: (began: boolean, input: InputObject) -> boolean)
+function Kit.Bind(name: string, level: number, keys: { EnumItem }, run: (began: boolean, input: InputObject) -> boolean, always: boolean?)
 	ContextActionService:BindCoreActionAtPriority(`OldUi{name}`, function(_, state: Enum.UserInputState, input: InputObject)
-		local typing = UserInputService:GetFocusedTextBox() ~= nil
+		local typing = not always and UserInputService:GetFocusedTextBox() ~= nil
 		local taken = not typing and state ~= Enum.UserInputState.Cancel and run(state == Enum.UserInputState.Begin, input)
 		return if taken then Enum.ContextActionResult.Sink else Enum.ContextActionResult.Pass
 	end, false, PRIORITY + level, table.unpack(keys))

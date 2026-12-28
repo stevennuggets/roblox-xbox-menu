@@ -13,7 +13,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-
 It opens right away. After that, Home on the keyboard or L1 + R3 on a gamepad closes it and opens it again. In VR, that is the left grip and a press of the right stick. Run again, it replaces the one that is there. This line always runs the newest version. It loads [example.lua](example.lua), which has the version in it:
 
 ```lua
-local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.8.0/dist/XboxMenu.lua"))()
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/stevennuggets/roblox-xbox-menu/v2.8.1/dist/XboxMenu.lua"))()
 Menu.Start()
 ```
 
@@ -30,7 +30,7 @@ The × in the corner closes it too, and so does opening Roblox's own menu. While
 
   With both, Roblox's chat gets the look of late 2016: the old tabs, font and sizes, "[Name]:" and the grey bar to type in. Its buttons for emojis and the microphone, and its menu with three dots, are hidden meanwhile. The bubbles above the characters look like the old ones too. It is still Roblox's own chat, so its tabs "Here" (this server), "Global" (other servers) and "Friends" (your private chats) work as before. Some games have no "Global", and Roblox decides who gets the tabs.
 
-  Escape opens the old settings, and Tab the leaderboard. On a gamepad, Start opens the old round menu with both. Press a player in the leaderboard, or A on one, for a friend request, blocking or reporting. "Gamepad Sensitivity" in the settings is new: the old menu had only one for the mouse. Shift + Escape opens Roblox's own menu. That one is still needed to report somebody and to record videos. If you are in the game's voice chat, a microphone in the bar and in the round menu mutes and unmutes you. It needs an executor that can use Roblox's own keys: in others, this box isn't there.
+  Escape opens the old settings, and Tab the leaderboard. On a gamepad, Start opens the old round menu with both. "Chat" in there also opens a keyboard: the right trigger sends what you type to everybody in the server, and B closes it. B with nothing typed hides the chat, if it was there already. In VR, "Chat" only shows and hides the chat. Press a player in the leaderboard, or A on one, for a friend request, blocking or reporting. "Gamepad Sensitivity" in the settings is new: the old menu had only one for the mouse. It is remembered, as Roblox loses it when the game doesn't close normally. Shift + Escape opens Roblox's own menu. That one is still needed to report somebody and to record videos. If you are in the game's voice chat, a microphone in the bar and in the round menu mutes and unmutes you. It needs an executor that can use Roblox's own keys: in others, this box isn't there.
 
   Games can hide the old health bar, as they could back then. With "Always Show Health Bar" it is there in every game. It is off at first, as a game with its own health bar then has two.
 

@@ -193,7 +193,7 @@ do -- properties that tell when they change
 		if before ~= value and key ~= "MouseIconEnabled" then changed[key]:Fire() end -- as in Roblox, which says nothing about that one
 	end })
 end
-local gui = { GetGuiInset = function() return roblox.Vector2.new(0, 58), roblox.Vector2.zero end, MenuOpened = signal(), ReducedMotionEnabled = false, GuiNavigationEnabled = true }
+local gui = { GetGuiInset = function() return roblox.Vector2.new(0, 58), roblox.Vector2.zero end, MenuOpened = signal(), MenuClosed = signal(), ReducedMotionEnabled = false, GuiNavigationEnabled = true }
 local vr = { VREnabled = false, LaserPointer = roblox.Enum.VRLaserPointerMode.Pointer, changed = signal() }
 vr.hands, vr.GuiInputUserCFrame = {}, roblox.Enum.UserCFrame.RightHand
 vr.GetUserCFrame = function(self, which) return self.hands[which.Name] or roblox.CFrame.new() end
@@ -266,6 +266,7 @@ env = {
 		HttpGet = function() return menu end,
 	},
 	workspace = { CurrentCamera = camera },
+	UserSettings = function() return { GetService = function() return {} end } end,
 	loadstring = function(source)
 		local ok, result = pcall(luau.load, source, { environment = env })
 		if ok then return result end

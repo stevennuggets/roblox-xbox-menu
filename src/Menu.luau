@@ -1,5 +1,6 @@
 --!strict
 -- Roblox's main menu of the Xbox One, by itself.
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 
 local Classic = require("./Classic")
@@ -10,7 +11,7 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.8.0"
+Menu.Version = "2.8.1"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -49,6 +50,17 @@ function Menu.Start(quietly: boolean?): Window.Window
 			end)
 		end
 	end
+	-- Roblox writes its settings to the disk only when it closes normally, so this one got lost
+	local settings_: any = (UserSettings() :: any):GetService("UserGameSettings")
+	if saved.gamepad then
+		settings_.GamepadCameraSensitivity = saved.gamepad
+	end
+	local changed = GuiService.MenuClosed:Connect(function() -- it can be changed in Roblox's own menu, too
+		if saved.gamepad and saved.gamepad ~= settings_.GamepadCameraSensitivity then
+			saved.gamepad = settings_.GamepadCameraSensitivity
+			save()
+		end
+	end)
 	local window: Window.Window
 	local stopClassic: (() -> ())? = nil
 	local function showClassic()
@@ -58,7 +70,7 @@ function Menu.Start(quietly: boolean?): Window.Window
 			stop()
 		end
 		if saved.classic ~= "Off" and table.find(Classic.Modes, saved.classic) and Classic.Works() then
-			stopClassic = Classic.Start(saved.classic, window, saved)
+			stopClassic = Classic.Start(saved.classic, window, saved, save)
 		end
 	end
 	window = Window.New(saved, save, function(app)
@@ -131,6 +143,7 @@ function Menu.Start(quietly: boolean?): Window.Window
 		local ui = Console.New(context)
 		local destroy = ui.Destroy
 		ui.Destroy = function()
+			changed:Disconnect()
 			if teleports then
 				teleports:Disconnect()
 			end
