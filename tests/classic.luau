@@ -315,6 +315,7 @@ h.test(function()
 	me.FindFirstChildOfClass = function() return playerGui end
 	local function place(object, y, high) object.fake.AbsolutePosition, object.fake.AbsoluteSize = env.Vector2.new(0, y), env.Vector2.new(100, high) return object end
 	place(root:find("OldRobloxUI"):find("TopBar"), -58, 36) -- as with today's inset
+	root:find("OldRobloxUI"):find("Root").fake.AbsolutePosition = env.Vector2.new(0, -58)
 	local hud = add("ScreenGui", playerGui)
 	local holder = place(add("Frame", hud, { BackgroundTransparency = 1 }), -58, 700)
 	add("UIScale", holder, { Scale = 0.5 })
@@ -350,6 +351,83 @@ h.test(function()
 	place(moving, 100, 20)
 	look() look()
 	is(ys(coins), "45", "on again")
+	-- the corner of the Xbox
+	click(page:find("Xbox 2019"))
+	is(ys(coins), "9", "another version: back first")
+	local function wide(object, x, y, across, high) object.fake.AbsolutePosition, object.fake.AbsoluteSize = env.Vector2.new(x, y), env.Vector2.new(across, high) return object end
+	wide(root:find("OldRobloxUI"):find("TopBar"), 640, -48, 350, 90)
+	root:find("OldRobloxUI"):find("Root").fake.AbsolutePosition = env.Vector2.new(0, -58)
+	local function line(x) -- as wide as the screen, with one button in it
+		local new = wide(add("Frame", hud, { BackgroundTransparency = 1, Position = env.UDim2.fromOffset(0, 4) }), 0, -54, 1000, 40)
+		wide(add("TextButton", new), x, -54, 50, 40)
+		return new
+	end
+	local leftLine, rightLine, score = line(10), line(700), wide(thing(hud, 0, 0), 800, -54, 100, 40)
+	look() look()
+	is(ys(coins, leftLine, rightLine, score), "9 4 104 104", "only what is behind the corner moves, below it")
+	core.PlayerList, core.Health = false, false
+	look()
+	is(ys(rightLine, score), "4 4", "with nothing in the corner, all is back")
+	is(root:find("OldRobloxUI"):find("TopBar").Size.Y.Offset, 0, "it is as high as what it shows")
+	core.PlayerList, core.Health = true, false
+	click(page:find("PC 2016"))
+	-- the old mouse cursor
+	local Hides = Enum.OverrideMouseIconBehavior
+	local under, target = {}, nil
+	rawset(input, "GetMouseLocation", function() return input.at end)
+	rawset(input, "at", env.Vector2.new(50, 60))
+	local asked
+	root.fake.GetGuiObjectsAtPosition = function(_, x, y) asked = `{x} {y}` return under end
+	playerGui.fake.GetGuiObjectsAtPosition = function() return {} end
+	me.GetMouse = function() return { Target = target, Hit = { Position = V3.zero } } end
+	me.DistanceFromCharacter = function() return 10 end
+	local function drawn() h.frame:Fire(0.016) local all = root:find("OldCursor") return all and all:find("Arrow") end
+	local function shows() local one = drawn() return `{one.Visible} {string.match(one.Image, "(%w+)%.png$")} {input.OverrideMouseIconBehavior.Name}` end
+	is(drawn(), nil, "off at first")
+	M.Close()
+	click(page:find("Arrow"))
+	is(shows(), "true ArrowFarCursor ForceHide", "the light arrow, instead of Roblox's")
+	is(`{drawn().Position.X.Offset} {drawn().Position.Y.Offset} {asked}`, "50 60 50 2", "where the mouse is")
+	under = { { Active = false }, { Active = true } }
+	rawset(input, "at", env.Vector2.new(51, 60))
+	is(shows(), "true ArrowCursor ForceHide", "black over a button")
+	under = {}
+	target = add("Part", add("Model", root))
+	target.Parent.fake.FindFirstChildWhichIsA = function() return { MaxActivationDistance = 32 } end
+	target.fake.FindFirstChildWhichIsA = function() return nil end
+	rawset(input, "at", env.Vector2.new(52, 60))
+	is(string.find(drawn().Image, "KeyboardMouse/ArrowCursor") ~= nil, true, "a hand over what one can click")
+	target = nil
+	rawset(input, "at", env.Vector2.new(53, 60))
+	input.MouseIcon = "rbxassetid://1"
+	is(string.sub(shows(), 1, 5) .. input.OverrideMouseIconBehavior.Name, "falseNone", "the game's own cursor stays")
+	input.MouseIcon = ""
+	input.MouseIconEnabled = false
+	is(drawn().Visible, false, "a game can hide it")
+	M.Open()
+	is(drawn().Visible, true, "but not from the menu")
+	M.Close()
+	is(drawn().Visible, false, "and closed it is hidden again")
+	input.MouseIconEnabled = true
+	rawset(input, "last", Input.Gamepad1)
+	is(drawn().Visible, false, "there is none with a gamepad")
+	rawset(input, "last", Input.MouseMovement)
+	click(page:find("Arrow"))
+	is(`{drawn()} {input.OverrideMouseIconBehavior.Name}`, "nil None", "off: Roblox's own is back")
+	-- turned on in the menu, which shows the cursor by force
+	input.MouseIconEnabled = false
+	M.Open() h.frame:Fire(0.016)
+	is(input.OverrideMouseIconBehavior.Name, "ForceShow", "the menu shows it")
+	click(page:find("Arrow"))
+	is(drawn().Visible, true, "the old one")
+	M.Close()
+	is(drawn().Visible, false, "that doesn't stay")
+	M.Open()
+	click(page:find("Arrow"))
+	M.Close()
+	is(`{input.OverrideMouseIconBehavior.Name} {input.MouseIconEnabled}`, "None false", "all is as the game had it")
+	input.MouseIconEnabled = true
+	M.Open()
 	-- today's options in the old settings
 	for key, value in { FramerateCap = 144, HapticStrength = 1, ReducedMotion = false, VoiceChatVolume = 1, VRComfortSetting = Enum.VRComfortSetting.Normal, VignetteEnabled = false, VREnabled = true, HasEverUsedVR = false } do choices[key] = value end
 	choices.GetDefaultFramerateCap = function() return 60 end

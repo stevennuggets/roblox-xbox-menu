@@ -3,6 +3,7 @@
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 
+local Arrow = require("./Arrow")
 local Classic = require("./Classic")
 local Console = require("./Console")
 local Files = require("./Files")
@@ -11,7 +12,7 @@ local Window = require("./Window")
 
 local Menu = {}
 
-Menu.Version = "2.10.0"
+Menu.Version = "2.11.0"
 
 -- The executor runs it after a teleport to another game. nil if it can't
 local queue = (queue_on_teleport or queueonteleport) :: ((code: string) -> ())?
@@ -61,6 +62,7 @@ function Menu.Start(quietly: boolean?): Window.Window
 			save()
 		end
 	end)
+	local showArrow = Arrow.New()
 	local window: Window.Window
 	local stopClassic: (() -> ())? = nil
 	local function showClassic()
@@ -140,6 +142,14 @@ function Menu.Start(quietly: boolean?): Window.Window
 			saved.lower = on
 			save()
 		end
+		context.arrow = function()
+			return saved.arrow
+		end
+		context.setArrow = function(on: boolean)
+			saved.arrow = on
+			save()
+			showArrow(on)
+		end
 		context.shortcut = function()
 			return saved.key, saved.pad
 		end
@@ -158,11 +168,13 @@ function Menu.Start(quietly: boolean?): Window.Window
 			if stop then
 				stop()
 			end
+			showArrow(false)
 			destroy()
 		end
 		return ui
 	end)
 	showClassic()
+	showArrow(saved.arrow)
 	if not quietly or (saved.key == "None" and saved.pad == "None") then
 		window.Open()
 	end

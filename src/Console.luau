@@ -51,8 +51,10 @@ export type Context = App & {
 	setHealth: (on: boolean) -> (),
 	today: () -> boolean, -- its settings have the options of today, too
 	setToday: (on: boolean) -> (),
-	lower: () -> boolean, -- what the game has behind its top bar moves down
+	lower: () -> boolean, -- what the game has behind its top bar or corner moves down
 	setLower: (on: boolean) -> (),
+	arrow: () -> boolean, -- the old mouse cursor
+	setArrow: (on: boolean) -> (),
 	shortcut: () -> (string, string), -- that opens the menu: the key, and the gamepad's buttons. See Files.Saved
 	setShortcut: (key: string, pad: string) -> (),
 }
@@ -2048,8 +2050,8 @@ function Console.New(context: Context): Console
 		end
 		showMode()
 		filled(page, 840, 275, 2, 615, Color3.fromRGB(151, 151, 151))
-		local function onOff(y: number, title: string, name: string, get: () -> boolean, set: (on: boolean) -> (), enabled: string, disabled: string)
-			local parent, more = column(840, y, title, 1)
+		local function onOff(x: number, y: number, title: string, name: string, get: () -> boolean, set: (on: boolean) -> (), enabled: string, disabled: string)
+			local parent, more = column(x, y, title, 1)
 			local show: () -> ()
 			local state, light = status(parent, name, 1, function()
 				set(not get())
@@ -2062,12 +2064,14 @@ function Console.New(context: Context): Console
 			end
 			show()
 		end
-		onOff(0, "Always Show Health Bar", "Health", context.health, context.setHealth,
+		onOff(840, 0, "Always Show Health Bar", "Health", context.health, context.setHealth,
 			"The old health bar is always there. Games with their own then have two", "Games can hide the old health bar, as they could back then")
-		onOff(205, "Options of Today", "Today", context.today, context.setToday,
+		onOff(840, 205, "Options of Today", "Today", context.today, context.setToday,
 			"The settings of the old menu also have the options of Roblox's menu of today", "The old menu has only the settings from back then")
-		onOff(410, "Move Game UI Down (Experimental)", "Lower", context.lower, context.setLower,
-			"What games have behind the top bar of PC 2016 moves below it. Some games may look odd", "The top bar of PC 2016 can cover buttons of the game")
+		onOff(75, 410, "Old Mouse Cursor", "Arrow", context.arrow, context.setArrow,
+			"The arrow from back then, with every version above. Games with a cursor of their own keep it", "The mouse has the arrow and the hand of today")
+		onOff(840, 410, "Move Game UI Down (Experimental)", "Lower", context.lower, context.setLower,
+			"What games have behind the old bar, or the corner on the Xbox, moves below it. Some games may look odd", "The old bar, or the corner on the Xbox, can cover buttons of the game")
 		context.focus(page)
 	end
 	local function openSettings()

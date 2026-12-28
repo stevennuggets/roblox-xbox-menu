@@ -4,6 +4,8 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local VRService = game:GetService("VRService")
 
+local Arrow = require("./Arrow")
+
 local Cursor = {}
 
 type Rule = { of: any?, property: string, blocks: (value: any) -> boolean, free: any }
@@ -81,7 +83,8 @@ function Cursor.New(): (hold: boolean) -> ()
 			table.clear(connections)
 			for _, rule in RULES do
 				local object, value = rule.of or input, games[rule.property]
-				if value ~= nil and object[rule.property] == rule.free then -- else it was changed since
+				local arrows = rule.property == "OverrideMouseIconBehavior" and Arrow.Hides -- it has to hear of this one
+				if value ~= nil and (arrows or object[rule.property] == rule.free) then -- else it was changed since
 					object[rule.property] = value
 				end
 			end

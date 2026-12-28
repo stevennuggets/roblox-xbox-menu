@@ -303,7 +303,7 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 		who.Activated:Connect(toggleList)
 		stats.Activated:Connect(toggleList)
 	end
-	local lower = Lower.New(bar, gui)
+	local lower = Lower.New(bar, root)
 	local overlay = Kit.New("ImageLabel", root, { Name = "Hurt", Image = HURT, Visible = false, ZIndex = -1 })
 	local fading: Tween? = nil
 	local function hurt()
@@ -448,6 +448,9 @@ function Classic.Start(mode: string, menu: Menu, wishes: Wishes, save: () -> ())
 			if first then
 				stat.StatName.Text, stat.StatValue.Text = ` {first}:`, if mine[first] == nil then "" else tostring(mine[first])
 			end
+			local high = if stat.Visible then stat.Position.Y.Offset + 36 elseif holder.Visible then 50 else 0
+			bar.Size = UDim2.fromOffset(350, high)
+			lower.Update(wishes.lower and high > 0)
 			return
 		end
 		lower.Update(wishes.lower)

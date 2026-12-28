@@ -18,7 +18,8 @@ export type Saved = {
 	classic: string, -- Roblox's old UI in the game: one of Classic.Modes
 	health: boolean, -- its health bar is there too if the game hides that
 	today: boolean, -- its settings have the options of Roblox's menu of today, too
-	lower: boolean, -- what the game has behind its top bar moves down
+	lower: boolean, -- what the game has behind its top bar or corner moves down
+	arrow: boolean, -- the old mouse cursor
 	gamepad: number?, -- its "Gamepad Sensitivity"
 	key: string, -- the shortcut: "Ctrl+M", or "None"
 	pad: string, -- on a gamepad: "ButtonL1+ButtonR3"
@@ -79,7 +80,7 @@ function Files.Load(): Saved
 		emoji = emoji,
 		board = numbers(found.board, 6), keys = numbers(found.keys, 6),
 		background = if type(found.background) == "string" then found.background elseif found.still == true then "Picture" else "Blurred", -- still: until v2.3.0
-		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, visited = visited,
+		auto = found.auto == true, music = percent(found.music), sounds = percent(found.sounds), mute = found.mute == true, classic = if type(found.classic) == "string" then found.classic else "Off", health = found.health == true, today = found.today == true, lower = found.lower == true, arrow = found.arrow == true, visited = visited,
 		gamepad = if type(found.gamepad) == "number" then math.clamp(found.gamepad, 0.2, 4) else nil, -- what Roblox's own menu allows
 		key = if type(found.key) == "string" then found.key else "Home",
 		pad = if type(found.pad) == "string" then found.pad else "ButtonL1+ButtonR3",
